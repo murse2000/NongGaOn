@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 양배추: 연두 겹잎 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M24,44 C13,44 6,36 6,27 C6,18 13,10 24,10 C35,10 42,18 42,27 C42,36 35,44 24,44 Z"
+        android:fillColor="#65A30D" />
+    <path android:pathData="M24,40 C17,40 12,34 12,27 C12,20 17,14 24,14 C31,14 36,20 36,27 C36,34 31,40 24,40 Z"
+        android:fillColor="#84CC16" />
+    <path android:pathData="M24,36 C20,36 17,32 17,27 C17,22 20,18 24,18 C28,18 31,22 31,27 C31,32 28,36 24,36 Z"
+        android:fillColor="#BEF264" />
+    <path android:pathData="M24,18 L24,36" android:strokeColor="#65A30D" android:strokeWidth="1.6" android:fillColor="#00000000" />
+    <path android:pathData="M18,44 L30,44 L24,48 Z" android:fillColor="#3F6212" />
+</vector>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 감자: 황토빛 둥근 덩이 + 눈 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M9,28 C9,19 16,12 25,12 C34,12 41,19 41,28 C41,37 33,44 24,44 C15,44 9,37 9,28 Z"
+        android:fillColor="#D97706" />
+    <path android:pathData="M16,22 m-1.8,0 a1.8,1.8 0 1,1 3.6,0 a1.8,1.8 0 1,1 -3.6,0" android:fillColor="#92400E" />
+    <path android:pathData="M28,18 m-1.8,0 a1.8,1.8 0 1,1 3.6,0 a1.8,1.8 0 1,1 -3.6,0" android:fillColor="#92400E" />
+    <path android:pathData="M33,31 m-1.8,0 a1.8,1.8 0 1,1 3.6,0 a1.8,1.8 0 1,1 -3.6,0" android:fillColor="#92400E" />
+    <path android:pathData="M20,34 m-1.8,0 a1.8,1.8 0 1,1 3.6,0 a1.8,1.8 0 1,1 -3.6,0" android:fillColor="#92400E" />
+    <path android:pathData="M14,26 C18,19 26,15 33,17" android:strokeColor="#F59E0B" android:strokeWidth="2" android:fillColor="#00000000" />
+</vector>

@@ -1,0 +1,21 @@
+services:
+  nonggaon-api:
+    build: .
+    container_name: nonggaon-api
+    restart: unless-stopped
+    environment:
+      # GitHub 릴리즈 프록시 대상 (앱 자동 업데이트)
+      GITHUB_OWNER: ${GITHUB_OWNER:-murse2000}
+      GITHUB_REPO: ${GITHUB_REPO:-NongGaOn}
+      # 캐시 비우기 관리자 토큰 (미설정 시 관리자 API 비활성)
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    ports:
+      # LAN/테일스케일에서 폰 앱이 접근할 수 있도록 전체 바인딩
+      - "8090:8090"
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

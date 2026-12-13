@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 마늘: 흰 구근 + 꼭지 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M24,6 C24,10 22,12 21,14 L27,14 C26,12 24,10 24,6 Z" android:fillColor="#A8A29E" />
+    <path android:pathData="M24,44 C15,44 9,37 9,28 C9,21 13,16 18,13 C20,11 22,9 24,9 C26,9 28,11 30,13 C35,16 39,21 39,28 C39,37 33,44 24,44 Z"
+        android:fillColor="#F5F5F4" android:strokeColor="#D6D3D1" android:strokeWidth="1.5" />
+    <path android:pathData="M18,18 C15,23 14,30 16,37" android:strokeColor="#E7E5E4" android:strokeWidth="2" android:fillColor="#00000000" />
+    <path android:pathData="M30,18 C33,23 34,30 32,37" android:strokeColor="#E7E5E4" android:strokeWidth="2" android:fillColor="#00000000" />
+    <path android:pathData="M24,16 L24,40" android:strokeColor="#E7E5E4" android:strokeWidth="2" android:fillColor="#00000000" />
+    <path android:pathData="M21,44 L27,44 L24,47 Z" android:fillColor="#D6D3D1" />
+</vector>

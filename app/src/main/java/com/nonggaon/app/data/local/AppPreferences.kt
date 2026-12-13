@@ -1,0 +1,64 @@
+package com.nonggaon.app.data.local
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import com.nonggaon.app.BuildConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** 서버 주소, 글자 크기, 자동 업데이트 등 사용자 설정 저장소 */
+class AppPreferences(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+
+    /** 시세 서버 기본 주소 (crazyoh-server) */
+    var serverBaseUrl: String
+        get() = prefs.getString(KEY_SERVER_URL, BuildConfig.SERVER_BASE_URL) ?: BuildConfig.SERVER_BASE_URL
+        set(value) = prefs.edit { putString(KEY_SERVER_URL, value.trimEnd('/')) }
+
+    /** 글자 크기 단계: 0=보통, 1=크게, 2=아주 크게 */
+    var fontScaleLevel: Int
+        get() = prefs.getInt(KEY_FONT_SCALE, 0)
+        set(value) {
+            val clamped = value.coerceIn(0, 2)
+            prefs.edit { putInt(KEY_FONT_SCALE, clamped) }
+            _fontScaleLevel.value = clamped
+        }
+
+    private val _fontScaleLevel = MutableStateFlow(prefs.getInt(KEY_FONT_SCALE, 0))
+    /** 글자 크기 단계 변경을 전역 UI에 즉시 반영하기 위한 흐름 */
+    val fontScaleLevelFlow: StateFlow<Int> = _fontScaleLevel.asStateFlow()
+
+    /** 앱 시작 시 자동 업데이트 확인 여부 */
+    var autoUpdateCheck: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE, true)
+        set(value) = prefs.edit { putBoolean(KEY_AUTO_UPDATE, value) }
+
+    var lastUpdateCheckAt: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit { putLong(KEY_LAST_UPDATE_CHECK, value) }
+
+    /** 사용자가 본 릴리즈 태그 (다시 묻지 않기) */
+    var dismissedReleaseTag: String
+        get() = prefs.getString(KEY_DISMISSED_TAG, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_DISMISSED_TAG, value) }
+
+    companion object {
+        private const val FILE_NAME = "nonggaon_prefs"
+        private const val KEY_SERVER_URL = "server_base_url"
+        private const val KEY_FONT_SCALE = "font_scale_level"
+        private const val KEY_AUTO_UPDATE = "auto_update_check"
+        private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
+        private const val KEY_DISMISSED_TAG = "dismissed_release_tag"
+
+        /** 글자 크기 단계별 배율 */
+        fun fontScaleFor(level: Int): Float = when (level) {
+            1 -> 1.25f
+            2 -> 1.5f
+            else -> 1.0f
+        }
+    }
+}

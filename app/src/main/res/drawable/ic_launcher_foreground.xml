@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 농가온 로고: 새싹 + 상승 화살표형 잎 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 줄기 -->
+    <path
+        android:pathData="M52,86 L56,86 L55.5,58 L52.5,58 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- 왼쪽 잎 -->
+    <path
+        android:pathData="M52.5,62 C40,62 30,54 27,42 C39,42 50,48 52.5,62 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- 오른쪽 잎 (상승 방향) -->
+    <path
+        android:pathData="M55.5,56 C60,44 70,36 83,34 C82,48 72,57 55.5,56 Z"
+        android:fillColor="#E8F5E9" />
+    <!-- 토양 라인 -->
+    <path
+        android:pathData="M30,88 L78,88 C78,90.2 76.2,92 74,92 L34,92 C31.8,92 30,90.2 30,88 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

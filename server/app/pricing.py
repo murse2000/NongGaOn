@@ -1,0 +1,376 @@
+"""시세 조회 비즈니스 로직: 기준일 탐색, 품종 보정, 캐시 정책."""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+from .cache import SqliteCache
+from .garak_client import GarakBixClient, GarakBixError
+from .items import CORP_BIX_ID, ITEMS, ITEM_MAP, MARKETS, ItemMaster
+
+if TYPE_CHECKING:
+    from .hkck_client import HkckClient
+
+logger = logging.getLogger(__name__)
+
+KST = timezone(timedelta(hours=9))
+FRESH_TTL_SECONDS = 30 * 60       # 기준일(최신 거래일) 포함 구간 캐시 TTL
+PAST_TTL_SECONDS = -1             # 과거 구간: 무기한 캐시
+
+
+def today_kst() -> date:
+    return datetime.now(KST).date()
+
+
+def fmt(d: date) -> str:
+    return d.strftime("%Y%m%d")
+
+
+def parse(yyyymmdd: str) -> date:
+    return datetime.strptime(yyyymmdd, "%Y%m%d").date()
+
+
+def normalize_point(row: dict, item: ItemMaster, market_code: str) -> dict:
+    def num(key: str, default: float = 0.0) -> float:
+        value = row.get(key)
+        try:
+            return float(value) if value not in (None, "") else default
+        except (TypeError, ValueError):
+            return default
+
+    return {
+        "date": str(row.get("INVEST_DT", "")),
+        "market": "GARAK" if market_code == "1" else "GANGSEO",
+        "source": "서울시농수산식품공사 유통정보",
+        "itemId": item.item_id,
+        "itemName": row.get("RPTV_ITM_NM") or item.name,
+        "breedName": row.get("ITM_NM") or item.name,
+        "unitName": row.get("UNIT_NM", ""),
+        "unitQty": num("UNIT_QTY"),
+        "gradeCode": str(row.get("GRD_CD", "")),
+        "gradeName": row.get("GRD_NM", ""),
+        "avgPrice": num("AVG_PRICE"),
+        "maxPrice": num("MAX_PRICE"),
+        "lowPrice": num("LOW_PRICE"),
+        "dayGap": num("AVG_PRICE_J_1_GAP"),
+        "dayRate": num("AVG_PRICE_J_1_RATE"),
+        "weekGap": num("AVG_PRICE_J_7_GAP"),
+        "weekRate": num("AVG_PRICE_J_7_RATE"),
+        "yearGap": num("AVG_PRICE_J_365_GAP"),
+        "yearRate": num("AVG_PRICE_J_365_RATE"),
+        "lowDayRate": num("LOW_PRICE_J_1_RATE"),
+        "maxDayRate": num("MAX_PRICE_J_1_RATE"),
+    }
+
+
+CORP_COLUMNS = ["서울청과", "농협", "중앙청과", "동화", "한국청과", "대아청과"]
+
+
+def _parse_price(text: object) -> float:
+    if text is None:
+        return 0.0
+    cleaned = re.sub(r"[^0-9.\-]", "", str(text))
+    try:
+        return float(cleaned) if cleaned else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _hint_kg(item: ItemMaster) -> float | None:
+    match = re.search(r"(\d+(?:\.\d+)?)\s*kg", item.unit_hint, re.I)
+    return float(match.group(1)) if match else None
+
+
+def representative_point(points: list[dict], item: ItemMaster) -> dict | None:
+    """대표 거래단위 행 선택: 품목 단위 힌트(kg)와 일치하는 행 우선, 없으면 최대 단위."""
+    if not points:
+        return None
+    hint = _hint_kg(item)
+    if hint is not None:
+        matched = [p for p in points if abs(float(p.get("unitQty", 0)) - hint) < 0.01]
+        if matched:
+            return matched[0]
+    return max(points, key=lambda p: float(p.get("unitQty", 0)))
+
+
+class PricingService:
+    def __init__(
+        self,
+        client: GarakBixClient,
+        cache: SqliteCache,
+        hkck: HkckClient | None = None,
+    ) -> None:
+        self._client = client
+        self._cache = cache
+        self._hkck = hkck
+
+    # -- 품종 코드 보정 -------------------------------------------------
+    async def resolve_itm_cd(
+        self,
+        item: ItemMaster,
+        market: str = "GARAK",
+        std_date: str | None = None,
+    ) -> str:
+        market_code = int(MARKETS[market])
+        cache_key = f"breed|{market}|{item.item_id}"
+        cached = self._cache.get(cache_key)
+        if cached:
+            return str(cached)
+        itm_cd = item.default_itm_cd
+        try:
+            # 품종목록은 거래일 기준이므로 휴장일에는 결과가 비어올 수 있다
+            rows = await self._client.search_breeds(
+                item.name, std_date or fmt(today_kst()), mrkt_div=market_code
+            )
+            exact = [r for r in rows if str(r.get("itmNm", "")) == item.name]
+            # '깐마늘' 같은 가공품 품종은 대표 품종에서 제외한다
+            non_processed = [r for r in rows if "깐" not in str(r.get("itmNm", ""))]
+            chosen = exact[0] if exact else (non_processed[0] if non_processed else None)
+            if chosen:
+                itm_cd = str(chosen.get("itmCd") or itm_cd)
+            self._cache.set(cache_key, itm_cd, 24 * 3600)
+        except Exception as exc:  # 보정 실패 시 정적 코드로 폴백
+            logger.warning("품종 보정 실패(%s/%s): %s", market, item.item_id, exc)
+        return itm_cd
+
+    # -- 기준 거래일 탐색 ----------------------------------------------
+    async def latest_trade_date(self, market: str) -> str:
+        market_code = MARKETS[market]
+        cache_key = f"latest|{market}"
+        cached = self._cache.get(cache_key)
+        if cached:
+            return str(cached)
+        probe = ITEM_MAP["onion"]
+        probe_itm = await self.resolve_itm_cd(probe, market)
+        cursor = today_kst()
+        for _ in range(14):
+            rows = await self._client.price_series(
+                market_code,
+                probe.handl_clss_cd,
+                probe.rptv_itm_cd,
+                probe_itm,
+                fmt(cursor),
+                fmt(cursor),
+                grd_cd="0",
+            )
+            if rows:
+                self._cache.set(cache_key, fmt(cursor), 30 * 60)
+                return fmt(cursor)
+            cursor -= timedelta(days=1)
+        raise GarakBixError(f"{market} 기준 거래일을 찾지 못함")
+
+    # -- 가격 시계열 ----------------------------------------------------
+    def _ttl_for(self, end_date: str, latest: str | None) -> float:
+        if latest is not None and end_date >= latest:
+            return FRESH_TTL_SECONDS
+        return PAST_TTL_SECONDS
+
+    async def series(
+        self,
+        market: str,
+        item: ItemMaster,
+        start_date: str,
+        end_date: str,
+        grade_cd: str = "0",
+    ) -> list[dict]:
+        market_code = MARKETS[market]
+        latest = await self.latest_trade_date(market)
+        itm_cd = await self.resolve_itm_cd(item, market, std_date=min(end_date, latest))
+        cache_key = f"price|{market}|{itm_cd}|{grade_cd}|{start_date}|{end_date}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        rows = await self._client.price_series(
+            market_code,
+            item.handl_clss_cd,
+            item.rptv_itm_cd,
+            itm_cd,
+            start_date,
+            end_date,
+            grd_cd=grade_cd,
+        )
+        points = [normalize_point(r, item, market_code) for r in rows]
+        points.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
+
+        if not points:
+            points = await self._hkck_series(market, item, start_date, end_date)
+        latest = None
+        try:
+            latest = await self.latest_trade_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, points, self._ttl_for(end_date, latest))
+        return points
+
+    async def summary(self, market: str, date_str: str | None) -> dict:
+        market_code = MARKETS[market]
+        if not date_str:
+            date_str = await self.latest_trade_date(market)
+        cache_key = f"summary|{market}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        items_out = []
+        # 품목별로 거래일이 다를 수 있어 최근 14일 구간에서 품목별 최신 거래일을 찾는다
+        end_d = parse(date_str)
+        start_str = fmt(end_d - timedelta(days=13))
+        for item in ITEMS:
+            points = await self.series(market, item, start_str, date_str, grade_cd="0")
+            if not points:
+                continue
+            latest_date = max(p["date"] for p in points)
+            day_points = [p for p in points if p["date"] == latest_date]
+            rep = representative_point(day_points, item)
+            if rep:
+                items_out.append(rep)
+        result = {
+            "market": market,
+            "date": date_str,
+            "items": items_out,
+        }
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
+    async def grades(self, market: str, item: ItemMaster, date_str: str) -> list[dict]:
+        """기준일의 등급별(특/상/보통/하 등) 가격. grdCd 후보를 순회하며 데이터 있는 등급만 수집."""
+        results: list[dict] = []
+        for grd_cd in ["1", "2", "3", "4", "5"]:
+            points = await self.series(market, item, date_str, date_str, grade_cd=grd_cd)
+            if points:
+                results.append(points[-1])
+        return results
+
+    async def _hkck_series(
+        self,
+        market: str,
+        item: ItemMaster,
+        start_date: str,
+        end_date: str,
+    ) -> list[dict]:
+        """BIX에 데이터가 없는 품목(마늘)을 한국청과 당일시세로 폴백.
+
+        다른 품목은 시장별 BIX5가 정본이므로 폴백하지 않는다.
+        """
+        if self._hkck is None or item.item_id != "garlic":
+            return []
+        try:
+            start_d, end_d = parse(start_date), parse(end_date)
+        except ValueError:
+            return []
+        if (end_d - start_d).days > 31:
+            return []
+        points: list[dict] = []
+        cursor = start_d
+        while cursor <= end_d:
+            date_str = fmt(cursor)
+            try:
+                avg = await self._hkck.daily_average(date_str, item.name)
+            except Exception as exc:
+                logger.warning("hkck 조회 실패(%s %s): %s", item.item_id, date_str, exc)
+                avg = None
+            if avg:
+                points.append(
+                    {
+                        "date": date_str,
+                        "market": market,
+                        "source": "한국청과 당일시세" if market == "GARAK" else "한국청과 당일시세(가락법인 폴백)",
+                        "itemId": item.item_id,
+                        "itemName": item.name,
+                        "breedName": item.name,
+                        "unitName": avg["unitName"],
+                        "unitQty": 0.0,
+                        "gradeCode": "0",
+                        "gradeName": "전체",
+                        "avgPrice": float(avg["avgPrice"]),
+                        "maxPrice": float(avg["maxPrice"]),
+                        "lowPrice": float(avg["lowPrice"]),
+                        "dayGap": 0.0,
+                        "dayRate": 0.0,
+                        "weekGap": 0.0,
+                        "weekRate": 0.0,
+                        "yearGap": 0.0,
+                        "yearRate": 0.0,
+                        "lowDayRate": 0.0,
+                        "maxDayRate": 0.0,
+                    }
+                )
+            cursor += timedelta(days=1)
+        return points
+
+    async def corporations(
+        self,
+        market: str,
+        item: ItemMaster,
+        date_str: str,
+    ) -> dict:
+        """법인별가격: 전체 행에서 품목코드로 필터링해 법인별 평균/최고/최저가 정규화."""
+        market_code = MARKETS[market]
+        cache_key = f"corp|{market}|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        rows = await self._client.query(
+            CORP_BIX_ID,
+            {
+                "mrktDiv": market_code,
+                "startDate": date_str,
+                "stdDate": date_str,
+                "endDate": date_str,
+                # 법인별 대시보드는 취급분류 "2"(채소류 부류)로 전체 조회된다
+                "handlClssCd": "2",
+                "selectedItmCd": "",
+                "selectedRptvItmCd": "",
+                "selectedItmNm": "",
+                "unitQty": "",
+            },
+        )
+        # 품목코드 일치 행만, 대표 단위(힌트 kg) 품목명 그룹 선택
+        matched = [r for r in rows if str(r.get("품목코드", "")) == item.rptv_itm_cd]
+        avg_rows = [r for r in matched if r.get("분류") == "평균"]
+        hint = _hint_kg(item)
+
+        def _row_kg(row: dict) -> float | None:
+            m = re.search(r"(\d+(?:\.\d+)?)\s*키", str(row.get("품목", "")))
+            return float(m.group(1)) if m else None
+
+        chosen_name = None
+        if hint is not None:
+            for row in avg_rows:
+                if _row_kg(row) is not None and abs(_row_kg(row) - hint) < 0.01:  # type: ignore[arg-type]
+                    chosen_name = row.get("품목")
+                    break
+        if chosen_name is None and avg_rows:
+            chosen_name = avg_rows[0].get("품목")
+
+        by_class = {
+            r.get("분류"): r
+            for r in matched
+            if r.get("품목") == chosen_name and r.get("분류") in ("최고", "최저", "평균")
+        }
+        avg_row = by_class.get("평균", {})
+        corporations = []
+        for corp in CORP_COLUMNS:
+            corporations.append(
+                {
+                    "corpName": corp,
+                    "avgPrice": _parse_price(by_class.get("평균", {}).get(corp)),
+                    "maxPrice": _parse_price(by_class.get("최고", {}).get(corp)),
+                    "lowPrice": _parse_price(by_class.get("최저", {}).get(corp)),
+                }
+            )
+        result = {
+            "market": market,
+            "itemId": item.item_id,
+            "date": date_str,
+            "itemName": chosen_name or item.name,
+            "todayAvg": _parse_price(avg_row.get("금일가격")),
+            "todayMax": _parse_price(by_class.get("최고", {}).get("금일가격")),
+            "todayLow": _parse_price(by_class.get("최저", {}).get("금일가격")),
+            "dayRate": _parse_price(avg_row.get("평균")),
+            "corporations": corporations,
+        }
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result

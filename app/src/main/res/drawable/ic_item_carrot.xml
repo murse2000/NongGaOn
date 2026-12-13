@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 당근: 주황 뿌리 + 초록 잎 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M24,44 C21,38 17,30 17,23 C17,17 20,14 24,14 C28,14 31,17 31,23 C31,30 27,38 24,44 Z"
+        android:fillColor="#F97316" />
+    <path android:pathData="M19,28 L29,28 L28.4,31 L19.6,31 Z" android:fillColor="#EA580C" />
+    <path android:pathData="M20,34 L28,34 L27.4,37 L20.6,37 Z" android:fillColor="#EA580C" />
+    <path android:pathData="M24,14 C23,10 21,7 18,5 C21,5 24,8 24,12 Z" android:fillColor="#16A34A" />
+    <path android:pathData="M24,14 C25,9 27,6 30,4 C31,9 28,13 24,14 Z" android:fillColor="#22C55E" />
+    <path android:pathData="M24,14 C24,10 24,7 24,4 C26,7 26,11 24,14 Z" android:fillColor="#15803D" />
+</vector>

@@ -1,0 +1,279 @@
+"""농가온 시세 API 서버.
+
+가락·강서 도매시장 경매 시세를 앱에 공급한다.
+상위 데이터는 서울시농수산식품공사 유통정보시스템(BIX5)에서 수집한다.
+앱 자동 업데이트용 GitHub 릴리즈 정보도 프록시한다.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+import httpx
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import Response
+
+from .cache import SqliteCache
+from .garak_client import GarakBixClient, GarakBixError
+from .hkck_client import HkckClient
+from .items import CORPORATIONS, ITEMS, ITEM_MAP, MARKETS
+from .pricing import PricingService, fmt, parse, today_kst
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
+
+DATA_DIR = os.environ.get("NONGKAON_DATA_DIR", "./data")
+GITHUB_OWNER = os.environ.get("GITHUB_OWNER", "murse2000")
+GITHUB_REPO = os.environ.get("GITHUB_REPO", "NongGaOn")
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+
+client = GarakBixClient()
+hkck_client = HkckClient()
+cache = SqliteCache(os.path.join(DATA_DIR, "cache.db"))
+pricing = PricingService(client, cache, hkck_client)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    await client.aclose()
+    await hkck_client.aclose()
+
+
+app = FastAPI(title="NongGaOn Sise API", version="1.0.0", lifespan=lifespan)
+
+
+def _upstream_error(exc: Exception) -> HTTPException:
+    logger.exception("upstream error")
+    return HTTPException(status_code=502, detail=f"시세 데이터 조회 실패: {exc}")
+
+
+def _item_or_404(item_id: str):
+    item = ITEM_MAP.get(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"알 수 없는 품목: {item_id}")
+    return item
+
+
+def _check_market(market: str) -> str:
+    if market not in MARKETS:
+        raise HTTPException(status_code=400, detail=f"알 수 없는 시장: {market}")
+    return market
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"status": "ok", "service": "nonggaon-sise-api"}
+
+
+@app.get("/api/v1/meta")
+async def meta() -> dict:
+    dates = {}
+    for market in MARKETS:
+        try:
+            dates[market] = await pricing.latest_trade_date(market)
+        except Exception:
+            dates[market] = None
+    return {
+        "service": "nonggaon-sise-api",
+        "version": "1.0.0",
+        "today": fmt(today_kst()),
+        "latestTradeDate": dates,
+        "markets": [
+            {"code": "GARAK", "name": "가락시장"},
+            {"code": "GANGSEO", "name": "강서시장"},
+        ],
+    }
+
+
+@app.get("/api/v1/items")
+async def items() -> dict:
+    return {
+        "items": [
+            {
+                "itemId": item.item_id,
+                "name": item.name,
+                "handlClssCd": item.handl_clss_cd,
+                "rptvItmCd": item.rptv_itm_cd,
+                "unitHint": item.unit_hint,
+            }
+            for item in ITEMS
+        ]
+    }
+
+
+@app.get("/api/v1/summary")
+async def summary(market: str = Query("GARAK"), date: str | None = Query(None)) -> dict:
+    _check_market(market)
+    try:
+        return await pricing.summary(market, date)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+
+
+@app.get("/api/v1/prices")
+async def prices(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    days: int = Query(30, ge=1, le=92),
+    grade: str = Query("0"),
+) -> dict:
+    _check_market(market)
+    master = _item_or_404(item)
+    try:
+        end = parse(await pricing.latest_trade_date(market))
+        start = end - timedelta(days=days - 1)
+        points = await pricing.series(market, master, fmt(start), fmt(end), grade_cd=grade)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+    return {
+        "market": market,
+        "itemId": item,
+        "gradeCode": grade,
+        "points": points,
+    }
+
+
+@app.get("/api/v1/prices/range")
+async def prices_range(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    start: str = Query(...),
+    end: str = Query(...),
+    grade: str = Query("0"),
+) -> dict:
+    _check_market(market)
+    master = _item_or_404(item)
+    try:
+        start_date, end_date = parse(start), parse(end)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="날짜 형식은 yyyyMMdd")
+    if end_date < start_date or (end_date - start_date).days > 92:
+        raise HTTPException(status_code=400, detail="조회 기간은 최대 92일입니다")
+    try:
+        points = await pricing.series(market, master, start, end, grade_cd=grade)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+    return {"market": market, "itemId": item, "gradeCode": grade, "points": points}
+
+
+@app.get("/api/v1/grades")
+async def grades(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    date: str | None = Query(None),
+) -> dict:
+    _check_market(market)
+    master = _item_or_404(item)
+    try:
+        date_str = date or await pricing.latest_trade_date(market)
+        rows = await pricing.grades(market, master, date_str)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+    return {"market": market, "itemId": item, "date": date_str, "grades": rows}
+
+
+@app.get("/api/v1/corps")
+async def corps(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    date: str | None = Query(None),
+) -> dict:
+    _check_market(market)
+    master = _item_or_404(item)
+    try:
+        date_str = date or await pricing.latest_trade_date(market)
+        return await pricing.corporations(market, master, date_str)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+
+
+@app.get("/api/v1/sources")
+async def sources() -> dict:
+    return {
+        "sources": [
+            {
+                "name": "서울시농수산식품공사 유통정보 (가락·강서시장)",
+                "url": "https://www.garak.co.kr/youtong/index.do",
+                "description": "가락시장·강서시장 경매제 품종별가격, 전일까지 거래 완료 기준",
+            },
+            {
+                "name": "한국청과",
+                "url": "https://www.hkck.co.kr",
+                "description": "당일시세현황·실시간경매내역 공개",
+            },
+        ],
+        "corporations": [
+            {
+                "corpId": corp.corp_id,
+                "name": corp.name,
+                "homepageUrl": corp.homepage_url,
+                "note": corp.note,
+            }
+            for corp in CORPORATIONS
+        ],
+    }
+
+
+@app.get("/api/app/latest")
+async def app_latest() -> dict:
+    """GitHub 최신 릴리즈 프록시 (앱 자동 업데이트용)."""
+    cache_key = "github_latest_release"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached  # type: ignore[return-value]
+    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            resp = await http.get(
+                url,
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "nonggaon-sise-api"},
+            )
+            resp.raise_for_status()
+            release = resp.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"릴리즈 조회 실패: {exc}") from exc
+    apk = next(
+        (a for a in (release.get("assets") or []) if str(a.get("name", "")).endswith(".apk")),
+        None,
+    )
+    result = {
+        "tagName": release.get("tag_name"),
+        "name": release.get("name"),
+        "body": release.get("body") or "",
+        "publishedAt": release.get("published_at"),
+        "htmlUrl": release.get("html_url"),
+        "apk": (
+            {
+                "name": apk.get("name"),
+                "url": apk.get("browser_download_url"),
+                "size": apk.get("size"),
+            }
+            if apk
+            else None
+        ),
+    }
+    cache.set(cache_key, result, 3600)
+    return result
+
+
+class _NoStoreHeader:
+    """로그·메트릭용 미들웨어 자리 (향후 확장)."""
+
+
+@app.middleware("http")
+async def add_server_header(request: Request, call_next) -> Response:
+    response: Response = await call_next(request)
+    response.headers["X-Service"] = "nonggaon-sise-api"
+    return response
+
+
+@app.post("/api/admin/cache/clear")
+async def clear_cache(request: Request) -> dict:
+    if not ADMIN_TOKEN or request.headers.get("X-Admin-Token") != ADMIN_TOKEN:
+        raise HTTPException(status_code=403, detail="관리자 토큰이 필요합니다")
+    deleted = cache.clear()
+    return {"deleted": deleted}

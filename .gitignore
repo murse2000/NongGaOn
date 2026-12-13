@@ -1,0 +1,15 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+keystore.properties
+*.keystore
+*.jks
+server/data/
+server/__pycache__/
+server/app/__pycache__/

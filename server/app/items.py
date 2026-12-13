@@ -1,0 +1,80 @@
+"""품목 마스터와 도매법인(청과) 정보.
+
+품목 코드는 서울시농수산식품공사 유통정보시스템(가락시장가격정보)의
+품목/품종 코드 체계이며, breedSearchData API로 실측 확인한 값이다.
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ItemMaster:
+    item_id: str          # carrot / onion / sweet_potato / potato / cabbage / garlic
+    name: str             # 표시 이름
+    handl_clss_cd: str    # 취급분류 코드
+    rptv_itm_cd: str      # 대표품목 코드
+    default_itm_cd: str   # 기본 품종 코드 (런타임에 품종목록으로 보정)
+    unit_hint: str        # 대표 거래단위 안내
+
+
+ITEMS: list[ItemMaster] = [
+    ItemMaster("carrot", "당근", "214", "23200", "23200", "20kg 상자"),
+    ItemMaster("onion", "양파", "215", "24400", "24400", "20kg 망"),
+    ItemMaster("sweet_potato", "고구마", "211", "15100", "15100", "10kg 상자"),
+    ItemMaster("potato", "감자", "211", "15200", "15200", "20kg 상자"),
+    ItemMaster("cabbage", "양배추", "212", "21200", "21200", "8kg 상자"),
+    ItemMaster("garlic", "마늘", "215", "24300", "24311", "5kg 망"),
+]
+
+ITEM_MAP = {item.item_id: item for item in ITEMS}
+
+MARKETS = {
+    "GARAK": "1",     # 가락시장
+    "GANGSEO": "3",   # 강서시장
+}
+
+# BIX5 대시보드 식별자 (가락 유통정보시스템 품종별가격 / 법인별가격)
+PRICE_BIX_ID = "423d5275f3c941269c2f2ef5280c6b4e"
+PRICE_DATASOURCE_ID = "45ee3e9bf34f0ab9894c3ae618a3b2e5"
+CORP_BIX_ID = "4a0df2d884b8af00bf113c84a1bc84f3"
+
+BIX_BASE = "https://db.garak.co.kr:9443"
+GARAK_BASE = "https://www.garak.co.kr"
+
+
+@dataclass(frozen=True)
+class CheonggwaCorp:
+    corp_id: str
+    name: str
+    homepage_url: str | None
+    note: str
+
+
+# 가락시장 법인별가격 응답의 법인명에 매핑되는 도매법인(청과) 목록.
+# 개별 홈페이지 URL은 실측 확인된 곳만 채우고, 나머지는 검색 링크를 제공한다.
+CORPORATIONS: list[CheonggwaCorp] = [
+    CheonggwaCorp(
+        "hankook",
+        "한국청과",
+        "https://www.hkck.co.kr",
+        "당일시세현황·실시간경매내역 공개",
+    ),
+    CheonggwaCorp(
+        "daeah",
+        "대아청과",
+        "https://search.naver.com/search.naver?query=%EB%8C%80%EC%95%84%EC%B2%AD%EA%B3%BC",
+        "가락시장 도매법인",
+    ),
+    CheonggwaCorp(
+        "dongah",
+        "동아청과",
+        "https://search.naver.com/search.naver?query=%EB%8F%99%EC%95%84%EC%B2%AD%EA%B3%BC",
+        "가락시장 도매법인",
+    ),
+    CheonggwaCorp(
+        "seoul",
+        "서울청과",
+        "https://search.naver.com/search.naver?query=%EC%84%9C%EC%9A%B8%EC%B2%AD%EA%B3%BC",
+        "가락시장 도매법인",
+    ),
+]

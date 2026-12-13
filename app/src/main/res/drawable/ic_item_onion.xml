@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 양파: 보라 구근 + 윗싹 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M24,45 C14,45 8,37 8,28 C8,19 14,11 24,11 C34,11 40,19 40,28 C40,37 34,45 24,45 Z"
+        android:fillColor="#A855F7" />
+    <path android:pathData="M24,11 C23,8 21,6 19,5 C22,5 25,8 24,11 Z" android:fillColor="#7C3AED" />
+    <path android:pathData="M16,18 C13,24 13,33 16,40" android:strokeColor="#7C3AED" android:strokeWidth="1.6" android:fillColor="#00000000" />
+    <path android:pathData="M32,18 C35,24 35,33 32,40" android:strokeColor="#7C3AED" android:strokeWidth="1.6" android:fillColor="#00000000" />
+    <path android:pathData="M24,14 L24,42" android:strokeColor="#C084FC" android:strokeWidth="1.6" android:fillColor="#00000000" />
+    <path android:pathData="M21,45 L27,45 L24,48 Z" android:fillColor="#92400E" />
+</vector>

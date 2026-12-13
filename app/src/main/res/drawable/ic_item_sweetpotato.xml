@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 고구마: 자주빛 타원 + 싹 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M10,30 C10,20 17,13 26,13 C35,13 42,19 42,28 C42,37 34,44 25,44 C16,44 10,39 10,30 Z"
+        android:fillColor="#BE185D" />
+    <path android:pathData="M15,26 C19,21 25,18 32,19" android:strokeColor="#9D174D" android:strokeWidth="1.8" android:fillColor="#00000000" />
+    <path android:pathData="M28,13 C27,10 25,8 23,7 C26,7 29,10 28,13 Z" android:fillColor="#16A34A" />
+    <path android:pathData="M28,13 C29,9 31,6 34,5 C34,10 31,13 28,13 Z" android:fillColor="#22C55E" />
+    <path android:pathData="M42,30 C43,31 44,32 44,33 C43,33 42,32 42,30 Z" android:fillColor="#9D174D" />
+</vector>
