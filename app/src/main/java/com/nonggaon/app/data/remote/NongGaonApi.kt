@@ -42,7 +42,7 @@ class NongGaonApi(
         market: String,
         itemId: String,
         days: Int = 30,
-        grade: String = "0",
+        grade: String = "ALL",
     ): PricesResponse = get(
         "api/v1/prices?market=$market&item=$itemId&days=$days&grade=$grade",
         PricesResponse::class.java,

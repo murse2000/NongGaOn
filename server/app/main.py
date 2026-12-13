@@ -119,7 +119,7 @@ async def prices(
     market: str = Query("GARAK"),
     item: str = Query(...),
     days: int = Query(30, ge=1, le=92),
-    grade: str = Query("0"),
+    grade: str = Query("ALL"),
 ) -> dict:
     _check_market(market)
     master = _item_or_404(item)
@@ -143,7 +143,7 @@ async def prices_range(
     item: str = Query(...),
     start: str = Query(...),
     end: str = Query(...),
-    grade: str = Query("0"),
+    grade: str = Query("ALL"),
 ) -> dict:
     _check_market(market)
     master = _item_or_404(item)

@@ -75,7 +75,7 @@ class DetailViewModel(
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, days = days, error = null)
             try {
-                val seriesResult = repository.series(market, item, days, "0")
+                val seriesResult = repository.series(market, item, days, "ALL")
                 val all = seriesResult.data
                 val units = all.map { it.unitName }.distinct()
                 val repUnit = representativeUnit(all)

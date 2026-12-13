@@ -86,7 +86,7 @@ class PriceRepository(
         market: Market,
         item: ItemMaster,
         days: Int = 30,
-        grade: String = "0",
+        grade: String = "ALL",
     ): FetchResult<List<PricePoint>> {
         return try {
             val response = api.prices(market.code, item.itemId, days, grade)
@@ -125,7 +125,7 @@ class PriceRepository(
 
     /** 대표 거래단위(요약 행의 unitName)와 같은 단위 행만 골라 일자별 평균가 추이를 만든다 */
     private suspend fun representativeSparkline(market: Market, item: ItemMaster, days: Int): List<Double> {
-        val points = api.prices(market.code, item.itemId, days, "0").points
+        val points = api.prices(market.code, item.itemId, days, "ALL").points
         if (points.isEmpty()) return emptyList()
         val latestDate = points.maxOf { it.date }
         val repUnit = points.filter { it.date == latestDate }

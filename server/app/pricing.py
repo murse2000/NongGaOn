@@ -84,6 +84,55 @@ def _hint_kg(item: ItemMaster) -> float | None:
     return float(match.group(1)) if match else None
 
 
+# BIX5 등급 산출 비중 (웹 공지: 특 5% / 상 35% / 보통 40% / 하 20%)
+GRADE_WEIGHTS = {"0": 0.05, "1": 0.35, "2": 0.40, "3": 0.20}
+ALL_GRADE_CODE = "ALL"
+
+
+def weighted_average_points(points: list[dict]) -> list[dict]:
+    """같은 (일자, 단위)의 등급별 행들을 등급 비중 가중평균 행으로 합친다.
+
+    grdCd="0"은 특 등급 단독이며 전체 평균이 아니다. 전체 평균 행은
+    특/상/보통/하 평균가의 비중 가중합으로 합성한다 (웹 산출 방식 역적용).
+    """
+    groups: dict[tuple, list[dict]] = {}
+    for p in points:
+        groups.setdefault((p["date"], p["unitName"]), []).append(p)
+
+    merged: list[dict] = []
+    for group in groups.values():
+        by_grade = {p["gradeCode"]: p for p in group}
+        present = [g for g in GRADE_WEIGHTS if g in by_grade]
+        if not present:
+            continue
+        weight_sum = sum(GRADE_WEIGHTS[g] for g in present) or 1.0
+
+        def wavg(key: str) -> float:
+            return sum(float(by_grade[g].get(key, 0) or 0) * GRADE_WEIGHTS[g] for g in present) / weight_sum
+
+        first = by_grade[present[0]]
+        merged.append(
+            {
+                **first,
+                "gradeCode": ALL_GRADE_CODE,
+                "gradeName": "전체 평균",
+                "avgPrice": round(wavg("avgPrice"), 1),
+                "maxPrice": max(float(by_grade[g].get("maxPrice", 0) or 0) for g in present),
+                "lowPrice": min(float(by_grade[g].get("lowPrice", 0) or 0) for g in present),
+                "dayGap": round(wavg("dayGap"), 1),
+                "dayRate": round(wavg("dayRate"), 2),
+                "weekGap": round(wavg("weekGap"), 1),
+                "weekRate": round(wavg("weekRate"), 2),
+                "yearGap": round(wavg("yearGap"), 1),
+                "yearRate": round(wavg("yearRate"), 2),
+                "lowDayRate": round(wavg("lowDayRate"), 2),
+                "maxDayRate": round(wavg("maxDayRate"), 2),
+            }
+        )
+    merged.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
+    return merged
+
+
 def representative_point(points: list[dict], item: ItemMaster) -> dict | None:
     """대표 거래단위 행 선택: 품목 단위 힌트(kg)와 일치하는 행 우선, 없으면 최대 단위."""
     if not points:
@@ -174,26 +223,45 @@ class PricingService:
         item: ItemMaster,
         start_date: str,
         end_date: str,
-        grade_cd: str = "0",
+        grade_cd: str = ALL_GRADE_CODE,
     ) -> list[dict]:
+        """grade_cd="ALL"이면 등급 비중 가중평균(전체 평균) 시계열을 반환한다.
+
+        "0"=특, "1"=상, "2"=보통, "3"=하 등급 단독 조회도 지원한다.
+        """
         market_code = MARKETS[market]
         latest = await self.latest_trade_date(market)
         itm_cd = await self.resolve_itm_cd(item, market, std_date=min(end_date, latest))
-        cache_key = f"price|{market}|{itm_cd}|{grade_cd}|{start_date}|{end_date}"
+        cache_key = f"price|v3|{market}|{itm_cd}|{grade_cd}|{start_date}|{end_date}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
-        rows = await self._client.price_series(
-            market_code,
-            item.handl_clss_cd,
-            item.rptv_itm_cd,
-            itm_cd,
-            start_date,
-            end_date,
-            grd_cd=grade_cd,
-        )
-        points = [normalize_point(r, item, market_code) for r in rows]
-        points.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
+        if grade_cd == ALL_GRADE_CODE:
+            # 빈 grdCd = 전 등급 행 일괄 조회 후 가중평균으로 합성
+            rows = await self._client.price_series(
+                market_code,
+                item.handl_clss_cd,
+                item.rptv_itm_cd,
+                itm_cd,
+                start_date,
+                end_date,
+                grd_cd="",
+            )
+            points = weighted_average_points(
+                [normalize_point(r, item, market_code) for r in rows]
+            )
+        else:
+            rows = await self._client.price_series(
+                market_code,
+                item.handl_clss_cd,
+                item.rptv_itm_cd,
+                itm_cd,
+                start_date,
+                end_date,
+                grd_cd=grade_cd,
+            )
+            points = [normalize_point(r, item, market_code) for r in rows]
+            points.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
 
         if not points:
             points = await self._hkck_series(market, item, start_date, end_date)
@@ -209,7 +277,7 @@ class PricingService:
         market_code = MARKETS[market]
         if not date_str:
             date_str = await self.latest_trade_date(market)
-        cache_key = f"summary|v2|{market}|{date_str}"
+        cache_key = f"summary|v3|{market}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -218,7 +286,7 @@ class PricingService:
         end_d = parse(date_str)
         start_str = fmt(end_d - timedelta(days=13))
         for item in ITEMS:
-            points = await self.series(market, item, start_str, date_str, grade_cd="0")
+            points = await self.series(market, item, start_str, date_str, grade_cd=ALL_GRADE_CODE)
             if not points:
                 continue
             latest_date = max(p["date"] for p in points)
@@ -240,12 +308,18 @@ class PricingService:
         return result
 
     async def grades(self, market: str, item: ItemMaster, date_str: str) -> list[dict]:
-        """기준일의 등급별(특/상/보통/하 등) 가격. grdCd 후보를 순회하며 데이터 있는 등급만 수집."""
+        """기준일의 등급별(특/상/보통/하) 가격.
+
+        grdCd 매핑(BIX5 실측): 0=특, 1=상, 2=보통, 3=하.
+        각 등급에서 대표 거래단위(힌트 kg 우선) 행만 수집한다.
+        """
         results: list[dict] = []
-        for grd_cd in ["1", "2", "3", "4", "5"]:
+        for grd_cd in ["0", "1", "2", "3"]:
             points = await self.series(market, item, date_str, date_str, grade_cd=grd_cd)
             if points:
-                results.append(points[-1])
+                rep = representative_point(points, item)
+                if rep:
+                    results.append(rep)
         return results
 
     async def _hkck_series(
