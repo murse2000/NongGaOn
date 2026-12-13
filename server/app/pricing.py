@@ -209,7 +209,7 @@ class PricingService:
         market_code = MARKETS[market]
         if not date_str:
             date_str = await self.latest_trade_date(market)
-        cache_key = f"summary|{market}|{date_str}"
+        cache_key = f"summary|v2|{market}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -225,7 +225,12 @@ class PricingService:
             day_points = [p for p in points if p["date"] == latest_date]
             rep = representative_point(day_points, item)
             if rep:
-                items_out.append(rep)
+                # 사이즈(거래단위)별 가격이 모두 다르므로 대표행 외 전체 단위를 함께 내려준다
+                rep_with_units = dict(rep)
+                rep_with_units["units"] = sorted(
+                    day_points, key=lambda p: -float(p.get("unitQty", 0))
+                )
+                items_out.append(rep_with_units)
         result = {
             "market": market,
             "date": date_str,

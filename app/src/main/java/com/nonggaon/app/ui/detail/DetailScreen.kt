@@ -277,6 +277,69 @@ fun DetailScreen(
                 CompareRowCard(latest)
             }
 
+            // 단위별 가격 (기준일 전체 거래단위)
+            val unitDate = state.selectedDate ?: state.allPoints.maxOfOrNull { it.date }
+            val unitRows = if (unitDate != null) {
+                state.allPoints.filter { it.date == unitDate }
+                    .groupBy { it.unitName }
+                    .values
+                    .mapNotNull { rows -> rows.firstOrNull() }
+                    .sortedByDescending { it.unitQty }
+            } else {
+                emptyList()
+            }
+            if (unitRows.size > 1) {
+                Spacer(Modifier.height(16.dp))
+                Text("단위별 가격", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${formatKoreanDate(unitDate!!)} 기준 거래단위별 평균가",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        unitRows.forEachIndexed { index, row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = row.unitName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${formatPrice(row.avgPrice)}원",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Text(
+                                text = "최고 ${formatPrice(row.maxPrice)} · 최저 ${formatPrice(row.lowPrice)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (index < unitRows.lastIndex) {
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    Modifier.fillMaxWidth().height(1.dp)
+                                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
             // 등급별 가격
             val grades = state.grades?.grades.orEmpty()
             if (grades.isNotEmpty()) {

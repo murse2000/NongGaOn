@@ -47,6 +47,8 @@ data class PricePoint(
     val weekRate: Double = 0.0,
     val yearGap: Double = 0.0,
     val yearRate: Double = 0.0,
+    /** 요약 응답 전용: 같은 기준일의 거래단위별 가격 목록 (없으면 빈 목록) */
+    val units: List<PricePoint> = emptyList(),
 )
 
 /** 서버 응답 래퍼 */

@@ -361,6 +361,44 @@ private fun ItemCard(daily: ItemDaily, onClick: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
                     )
+                    // 사이즈(거래단위)별 가격: 단위가 2개 이상 거래된 경우만 한 줄에 나열
+                    if (point.units.size > 1) {
+                        Spacer(Modifier.height(6.dp))
+                        Column {
+                            Text(
+                                text = "단위별 평균가",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            val shown = point.units.take(4)
+                            shown.forEach { unit ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = unit.unitName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "${formatPrice(unit.avgPrice)}원",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                            if (point.units.size > shown.size) {
+                                Text(
+                                    text = "외 ${point.units.size - shown.size}개 단위 더보기 (탭하여 상세 확인)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
                 if (daily.sparkline.size >= 2) {
                     Sparkline(
