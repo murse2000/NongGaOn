@@ -16,6 +16,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from .agromarket_client import ALL_MARKET_CODES, AgroMarketClient
 from .cache import SqliteCache
 from .garak_client import GarakBixClient, GarakBixError
 from .hkck_client import HkckClient
@@ -32,8 +33,9 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 
 client = GarakBixClient()
 hkck_client = HkckClient()
+agro_client = AgroMarketClient()
 cache = SqliteCache(os.path.join(DATA_DIR, "cache.db"))
-pricing = PricingService(client, cache, hkck_client)
+pricing = PricingService(client, cache, hkck_client, agro_client)
 
 
 @asynccontextmanager
@@ -41,6 +43,7 @@ async def lifespan(_app: FastAPI):
     yield
     await client.aclose()
     await hkck_client.aclose()
+    await agro_client.aclose()
 
 
 app = FastAPI(title="NongGaOn Sise API", version="1.0.0", lifespan=lifespan)
@@ -59,7 +62,7 @@ def _item_or_404(item_id: str):
 
 
 def _check_market(market: str) -> str:
-    if market not in MARKETS:
+    if market not in MARKETS and market not in ALL_MARKET_CODES:
         raise HTTPException(status_code=400, detail=f"알 수 없는 시장: {market}")
     return market
 
@@ -105,10 +108,26 @@ async def items() -> dict:
     }
 
 
+@app.get("/api/v1/markets")
+async def markets() -> dict:
+    """지원 도매시장 목록 (가락/강서 + 전국 공영도매시장)."""
+    result = [
+        {"code": "GARAK", "name": "가락시장", "source": "BIX5"},
+        {"code": "GANGSEO", "name": "강서시장", "source": "BIX5"},
+    ]
+    for code, (whsal_cd, name) in ALL_MARKET_CODES.items():
+        if code in ("GARAK", "GANGSEO"):
+            continue
+        result.append({"code": code, "name": name, "source": "aT도매유통정보"})
+    return {"markets": result}
+
+
 @app.get("/api/v1/summary")
 async def summary(market: str = Query("GARAK"), date: str | None = Query(None)) -> dict:
     _check_market(market)
     try:
+        if PricingService.is_national(market):
+            return await pricing.national_summary(market, date)
         return await pricing.summary(market, date)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
@@ -124,9 +143,14 @@ async def prices(
     _check_market(market)
     master = _item_or_404(item)
     try:
-        end = parse(await pricing.latest_trade_date(market))
-        start = end - timedelta(days=days - 1)
-        points = await pricing.series(market, master, fmt(start), fmt(end), grade_cd=grade)
+        if PricingService.is_national(market):
+            end = parse(await pricing.national_latest_date(market))
+            start = end - timedelta(days=days - 1)
+            points = await pricing.national_series(market, master, fmt(start), fmt(end))
+        else:
+            end = parse(await pricing.latest_trade_date(market))
+            start = end - timedelta(days=days - 1)
+            points = await pricing.series(market, master, fmt(start), fmt(end), grade_cd=grade)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
     return {
@@ -154,7 +178,10 @@ async def prices_range(
     if end_date < start_date or (end_date - start_date).days > 92:
         raise HTTPException(status_code=400, detail="조회 기간은 최대 92일입니다")
     try:
-        points = await pricing.series(market, master, start, end, grade_cd=grade)
+        if PricingService.is_national(market):
+            points = await pricing.national_series(market, master, start, end)
+        else:
+            points = await pricing.series(market, master, start, end, grade_cd=grade)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
     return {"market": market, "itemId": item, "gradeCode": grade, "points": points}
@@ -169,6 +196,10 @@ async def grades(
     _check_market(market)
     master = _item_or_404(item)
     try:
+        if PricingService.is_national(market):
+            # 전국 시장은 등급별 집계가 없음
+            date_str = date or await pricing.national_latest_date(market)
+            return {"market": market, "itemId": item, "date": date_str, "grades": []}
         date_str = date or await pricing.latest_trade_date(market)
         rows = await pricing.grades(market, master, date_str)
     except GarakBixError as exc:
@@ -185,6 +216,21 @@ async def corps(
     _check_market(market)
     master = _item_or_404(item)
     try:
+        if PricingService.is_national(market):
+            date_str = date or await pricing.national_latest_date(market)
+            summary = await pricing.national_summary(market, date_str)
+            rep = next((i for i in summary["items"] if i["itemId"] == item), None)
+            return {
+                "market": market,
+                "itemId": item,
+                "date": date_str,
+                "itemName": master.name,
+                "todayAvg": rep["avgPrice"] if rep else 0.0,
+                "todayMax": rep["maxPrice"] if rep else 0.0,
+                "todayLow": rep["lowPrice"] if rep else 0.0,
+                "dayRate": rep["dayRate"] if rep else 0.0,
+                "corporations": [],
+            }
         date_str = date or await pricing.latest_trade_date(market)
         return await pricing.corporations(market, master, date_str)
     except GarakBixError as exc:
@@ -201,6 +247,9 @@ async def auctions(
     _check_market(market)
     master = _item_or_404(item)
     try:
+        if PricingService.is_national(market):
+            date_str = date or await pricing.national_latest_date(market)
+            return await pricing.national_auctions(market, master, date_str)
         date_str = date or await pricing.latest_trade_date(market)
         return await pricing.auctions(market, master, date_str)
     except GarakBixError as exc:

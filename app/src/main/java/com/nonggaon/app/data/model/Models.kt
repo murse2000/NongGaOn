@@ -1,9 +1,39 @@
 package com.nonggaon.app.data.model
 
-/** 도매시장 구분 */
+/** 도매시장 구분 (가락/강서는 BIX5, 나머지는 aT 도매유통정보 실시간 경매) */
 enum class Market(val code: String, val displayName: String) {
     GARAK("GARAK", "가락시장"),
-    GANGSEO("GANGSEO", "강서시장");
+    GANGSEO("GANGSEO", "강서시장"),
+    SUWON("SUWON", "수원"),
+    ANYANG("ANYANG", "안양"),
+    ANSAN("ANSAN", "안산"),
+    GURI("GURI", "구리"),
+    INCHEON_NAMCHON("INCHEON_NAMCHON", "인천남촌"),
+    INCHEON_SAMSAN("INCHEON_SAMSAN", "인천삼산"),
+    SUNCHEON("SUNCHEON", "순천"),
+    GWANGJU_GAKHWA("GWANGJU_GAKHWA", "광주각화"),
+    GWANGJU_SEOBU("GWANGJU_SEOBU", "광주서부"),
+    JEONGEUP("JEONGEUP", "정읍"),
+    IKSAN("IKSAN", "익산"),
+    JEONJU("JEONJU", "전주"),
+    DAEJEON_OJEONG("DAEJEON_OJEONG", "대전오정"),
+    DAEJEON_NOEUN("DAEJEON_NOEUN", "대전노은"),
+    CHEONGJU("CHEONGJU", "청주"),
+    CHEONAN("CHEONAN", "천안"),
+    CHUNGJU("CHUNGJU", "충주"),
+    ANDONG("ANDONG", "안동"),
+    GUMI("GUMI", "구미"),
+    DAEGU_BUKBU("DAEGU_BUKBU", "대구북부"),
+    JINJU("JINJU", "진주"),
+    CHANGWON_PALYONG("CHANGWON_PALYONG", "창원팔용"),
+    CHANGWON_NAESEO("CHANGWON_NAESEO", "창원내서"),
+    BUSAN_EOMGUNG("BUSAN_EOMGUNG", "부산엄궁"),
+    BUSAN_BANYEO("BUSAN_BANYEO", "부산반여"),
+    ULSAN("ULSAN", "울산"),
+    POHANG("POHANG", "포항"),
+    WONJU("WONJU", "원주"),
+    CHUNCHEON("CHUNCHEON", "춘천"),
+    GANGNEUNG("GANGNEUNG", "강릉");
 
     companion object {
         fun fromCode(code: String): Market = entries.firstOrNull { it.code == code } ?: GARAK

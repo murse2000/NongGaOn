@@ -3,6 +3,7 @@ package com.nonggaon.app.ui.home
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -225,38 +226,25 @@ private fun MarketSegmentedControl(
     selected: Market,
     onSelect: (Market) -> Unit,
 ) {
+    // 전국 공영도매시장 가로 스크롤 선택 행
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 10.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Market.entries.forEach { market ->
-            val isSelected = market == selected
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                label = "marketSegment",
+            androidx.compose.material3.FilterChip(
+                selected = market == selected,
+                onClick = { onSelect(market) },
+                label = {
+                    Text(
+                        text = market.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                },
             )
-            val fg = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(bg)
-                    .clickable { onSelect(market) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = market.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = fg,
-                )
-            }
         }
     }
 }

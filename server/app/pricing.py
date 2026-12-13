@@ -7,6 +7,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+from .agromarket_client import ALL_MARKET_CODES, NATIONAL_MARKETS, AgroMarketClient
 from .cache import SqliteCache
 from .garak_client import GarakBixClient, GarakBixError
 from .items import CORP_BIX_ID, ITEMS, ITEM_MAP, MARKETS, ItemMaster
@@ -151,10 +152,16 @@ class PricingService:
         client: GarakBixClient,
         cache: SqliteCache,
         hkck: HkckClient | None = None,
+        agro: AgroMarketClient | None = None,
     ) -> None:
         self._client = client
         self._cache = cache
         self._hkck = hkck
+        self._agro = agro
+
+    @staticmethod
+    def is_national(market: str) -> bool:
+        return market in NATIONAL_MARKETS
 
     # -- 품종 코드 보정 -------------------------------------------------
     async def resolve_itm_cd(
@@ -411,6 +418,217 @@ class PricingService:
         self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
         return result
 
+    # ── 전국 공영도매시장 (aT 도매유통정보 실시간 경매) ──────────────
+
+    async def national_latest_date(self, market: str) -> str:
+        cache_key = f"national_latest|{market}"
+        cached = self._cache.get(cache_key)
+        if cached:
+            return str(cached)
+        whsal_cd = ALL_MARKET_CODES[market][0]
+        cursor = today_kst()
+        for _ in range(10):
+            rows = await self._agro.fetch_rows(whsal_cd, fmt(cursor), max_pages=1, page_size=10) if self._agro else []
+            if rows:
+                self._cache.set(cache_key, fmt(cursor), 30 * 60)
+                return fmt(cursor)
+            cursor -= timedelta(days=1)
+        raise GarakBixError(f"{market} 기준 거래일을 찾지 못함")
+
+    # 품목별 aT 부류/품목 코드 (large.json/mid.json 실측)
+    ITEM_AGRO_CODES = {
+        "carrot": ("11", "03"),
+        "potato": ("05", "01"),
+        "sweet_potato": ("05", "02"),
+        "cabbage": ("10", "04"),
+        "garlic": ("12", "09"),
+        "onion": ("12", "01"),
+    }
+
+    async def national_rows(
+        self, market: str, date_str: str, item: ItemMaster | None = None
+    ) -> list[dict]:
+        """시장·일자(+선택 품목) 경매 행. 품목 지정 시 코드 필터로 조회한다."""
+        cache_key = f"national_rows|v2|{market}|{date_str}|{item.item_id if item else 'ALL'}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        if self._agro is None:
+            return []
+        whsal_cd = ALL_MARKET_CODES[market][0]
+        if item is not None:
+            large_cd, mid_cd = self.ITEM_AGRO_CODES.get(item.item_id, ("", ""))
+            rows = await self._agro.fetch_rows(
+                whsal_cd, date_str, large_cd=large_cd, mid_cd=mid_cd
+            )
+        else:
+            rows = await self._agro.fetch_rows(whsal_cd, date_str)
+        latest = None
+        try:
+            latest = await self.national_latest_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, rows, self._ttl_for(date_str, latest))
+        return rows
+
+    def _aggregate_item(
+        self, rows: list[dict], item: ItemMaster, market: str, date_str: str
+    ) -> list[dict]:
+        """행들을 품목 매칭 후 단량(spec)별 가중평균 행으로 집계한다."""
+        matched = [
+            r for r in rows
+            if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+        ]
+        groups: dict[str, list[dict]] = {}
+        for r in matched:
+            if float(r.get("quantity", 0) or 0) <= 0:
+                continue  # 취소/정정 행 제외
+            groups.setdefault(str(r.get("spec", "")), []).append(r)
+
+        points: list[dict] = []
+        for spec, grows in groups.items():
+            total_qty = sum(float(r["quantity"]) for r in grows)
+            if total_qty <= 0:
+                continue
+            avg = sum(float(r["price"]) * float(r["quantity"]) for r in grows) / total_qty
+            qty_match = re.search(r"(\d+(?:\.\d+)?)\s*kg", spec, re.I)
+            points.append(
+                {
+                    "date": date_str,
+                    "market": market,
+                    "source": "aT 도매유통정보 실시간 경매",
+                    "itemId": item.item_id,
+                    "itemName": item.name,
+                    "breedName": grows[0].get("breedName", item.name),
+                    "unitName": spec,
+                    "unitQty": float(qty_match.group(1)) if qty_match else 0.0,
+                    "gradeCode": ALL_GRADE_CODE,
+                    "gradeName": "전체 평균",
+                    "avgPrice": round(avg, 1),
+                    "maxPrice": max(float(r["price"]) for r in grows),
+                    "lowPrice": min(float(r["price"]) for r in grows),
+                    "dayGap": 0.0,
+                    "dayRate": 0.0,
+                    "weekGap": 0.0,
+                    "weekRate": 0.0,
+                    "yearGap": 0.0,
+                    "yearRate": 0.0,
+                    "lowDayRate": 0.0,
+                    "maxDayRate": 0.0,
+                    "_totalQty": total_qty,
+                }
+            )
+        points.sort(key=lambda p: -float(p.get("unitQty", 0)))
+        return points
+
+    async def national_summary(self, market: str, date_str: str | None) -> dict:
+        if not date_str:
+            date_str = await self.national_latest_date(market)
+        cache_key = f"national_summary|v1|{market}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+
+        # 전일 대비 계산을 위해 전날 집계도 구한다 (캐시 활용)
+        prev_date = fmt(parse(date_str) - timedelta(days=1))
+
+        items_out = []
+        for item in ITEMS:
+            # 품목별로 거래일이 다를 수 있어 최대 7일 거슬러 품목 최신 거래일을 찾는다
+            points: list[dict] = []
+            found_date = date_str
+            for back in range(7):
+                try_date = fmt(parse(date_str) - timedelta(days=back))
+                rows = await self.national_rows(market, try_date, item)
+                points = self._aggregate_item(rows, item, market, try_date)
+                if points:
+                    found_date = try_date
+                    break
+            if not points:
+                continue
+            prev_date = fmt(parse(found_date) - timedelta(days=1))
+            rep = max(points, key=lambda p: float(p.get("_totalQty", 0)))
+            prev_rows = await self.national_rows(market, prev_date, item)
+            prev_points = self._aggregate_item(prev_rows, item, market, prev_date)
+            if prev_points:
+                prev_rep = max(prev_points, key=lambda p: float(p.get("_totalQty", 0)))
+                prev_avg = float(prev_rep.get("avgPrice", 0) or 0)
+                if prev_avg > 0:
+                    gap = float(rep["avgPrice"]) - prev_avg
+                    rep = {
+                        **rep,
+                        "dayGap": round(gap, 1),
+                        "dayRate": round(float(rep["avgPrice"]) / prev_avg * 100, 2),
+                    }
+            rep_with_units = {
+                k: v for k, v in rep.items() if not k.startswith("_")
+            }
+            rep_with_units["units"] = [
+                {k: v for k, v in p.items() if not k.startswith("_")} for p in points
+            ]
+            items_out.append(rep_with_units)
+
+        result = {"market": market, "date": date_str, "items": items_out}
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
+    async def national_series(
+        self, market: str, item: ItemMaster, start_date: str, end_date: str
+    ) -> list[dict]:
+        """기간 내 날짜별 단위별 집계 행들을 반환한다."""
+        cache_key = f"national_series|v1|{market}|{item.item_id}|{start_date}|{end_date}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        points: list[dict] = []
+        cursor = parse(start_date)
+        end_d = parse(end_date)
+        while cursor <= end_d:
+            date_str = fmt(cursor)
+            rows = await self.national_rows(market, date_str, item)
+            day_points = self._aggregate_item(rows, item, market, date_str)
+            points.extend(
+                {k: v for k, v in p.items() if not k.startswith("_")} for p in day_points
+            )
+            cursor += timedelta(days=1)
+        points.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
+        latest = None
+        try:
+            latest = await self.national_latest_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, points, self._ttl_for(end_date, latest))
+        return points
+
+    async def national_auctions(self, market: str, item: ItemMaster, date_str: str) -> dict:
+        """전국 시장 개별 낙찰 행 (상세 낙찰 내역용)."""
+        cache_key = f"national_auctions|v1|{market}|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        rows = await self.national_rows(market, date_str, item)
+        out_rows = [
+            {
+                "itemName": item.name,
+                "breedName": r.get("breedName", ""),
+                "spec": r.get("spec", ""),
+                "grade": "",
+                "quantity": float(r.get("quantity", 0) or 0),
+                "price": float(r.get("price", 0) or 0),
+            }
+            for r in rows
+            if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+        ]
+        result = {
+            "market": market,
+            "itemId": item.item_id,
+            "date": date_str,
+            "source": "aT 도매유통정보 실시간 경매",
+            "rows": out_rows,
+        }
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
     async def raw_all(
         self,
         market: str,
@@ -423,6 +641,25 @@ class PricingService:
         - 한국청과 당일시세 원본 행 (파싱 후 행 단위)
         - 법인별가격 원본 행 (해당 품목코드 필터)
         """
+        if self.is_national(market):
+            rows = await self.national_rows(market, date_str)
+            matched = [
+                r for r in rows
+                if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+            ]
+            return {
+                "market": market,
+                "itemId": item.item_id,
+                "itemName": item.name,
+                "date": date_str,
+                "sources": [
+                    {
+                        "name": "aT 도매유통정보 실시간 경매 원본",
+                        "url": "https://at.agromarket.kr/domeinfo/sanRealtime.do",
+                        "rows": matched,
+                    }
+                ],
+            }
         market_code = MARKETS[market]
         cache_key = f"raw|v1|{market}|{item.item_id}|{date_str}"
         cached = self._cache.get(cache_key)
