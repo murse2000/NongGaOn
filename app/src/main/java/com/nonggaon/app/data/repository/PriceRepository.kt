@@ -42,7 +42,8 @@ class PriceRepository(
     }
 
     /**
-     * 시장 요약 + 품목별 최근 추이(스파크라인) 동시 조회.
+     * 시장 요약 조회 (스파크라인 제외 — 화면은 요약만으로 즉시 갱신하고,
+     * 스파크라인은 [sparklines]로 후속 로드해 채운다).
      * 서버 실패 시 캐시의 최신 일자 요약으로 대체하고 출처를 표시한다.
      */
     suspend fun dailySummaries(
@@ -54,16 +55,6 @@ class PriceRepository(
             val summary = api.summary(market.code, date)
             dao.insertAll(summary.items.map { it.toEntity(System.currentTimeMillis()) })
 
-            val sparklines = coroutineScope {
-                items.map { item ->
-                    async {
-                        item.itemId to runCatching {
-                            representativeSparkline(market, item, days = 14)
-                        }.getOrDefault(emptyList())
-                    }
-                }.map { it.await() }.toMap()
-            }
-
             val result = summary.items.mapNotNull { point ->
                 val master = items.firstOrNull { it.itemId == point.itemId }
                 master?.let {
@@ -71,7 +62,6 @@ class PriceRepository(
                         item = it,
                         market = market,
                         point = point,
-                        sparkline = sparklines[point.itemId] ?: emptyList(),
                         fromCache = false,
                     )
                 }
@@ -81,6 +71,18 @@ class PriceRepository(
             cachedDailySummaries(items, market) ?: throw e
         }
     }
+
+    /** 품목별 최근 추이(스파크라인)만 별도 조회한다. 실패 품목은 빈 목록. */
+    suspend fun sparklines(items: List<ItemMaster>, market: Market): Map<String, List<Double>> =
+        coroutineScope {
+            items.map { item ->
+                async {
+                    item.itemId to runCatching {
+                        representativeSparkline(market, item, days = 14)
+                    }.getOrDefault(emptyList())
+                }
+            }.map { it.await() }.toMap()
+        }
 
     suspend fun series(
         market: Market,
