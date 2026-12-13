@@ -1,7 +1,12 @@
 # Gson reflection keep rules (서버 API DTO)
 -keepattributes Signature
 -keepattributes *Annotation*
+-keepattributes EnclosingMethod
 -keep class com.nonggaon.app.data.remote.** { *; }
+-keep class com.nonggaon.app.data.model.** { *; }
+-keep class com.nonggaon.app.data.local.** { *; }
 -keep class com.nonggaon.app.update.** { *; }
 -keep class com.google.gson.** { *; }
+-keep class sun.misc.Unsafe { *; }
 -dontwarn com.google.gson.**
+-dontwarn sun.misc.Unsafe
