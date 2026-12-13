@@ -30,11 +30,14 @@ import com.nonggaon.app.ui.detail.DetailScreen
 import com.nonggaon.app.ui.detail.DetailViewModel
 import com.nonggaon.app.ui.home.HomeScreen
 import com.nonggaon.app.ui.home.HomeViewModel
+import com.nonggaon.app.ui.raw.RawScreen
+import com.nonggaon.app.ui.raw.RawViewModel
 import com.nonggaon.app.ui.settings.SettingsScreen
 
 object Routes {
     const val HOME = "home"
     const val COMPARE = "compare"
+    const val RAW = "raw"
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{market}/{itemId}"
 
@@ -49,7 +52,7 @@ fun NongGaOnNav(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.COMPARE, Routes.SETTINGS)
+    val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.COMPARE, Routes.RAW, Routes.SETTINGS)
 
     Scaffold(
         bottomBar = {
@@ -58,6 +61,7 @@ fun NongGaOnNav(
                     val destinations = listOf(
                         Triple(Routes.HOME, "시세홈", Icons.Filled.Home),
                         Triple(Routes.COMPARE, "법인비교", null),
+                        Triple(Routes.RAW, "RAW", null),
                         Triple(Routes.SETTINGS, "설정", Icons.Filled.Settings),
                     )
                     destinations.forEach { (route, label, icon) ->
@@ -75,13 +79,16 @@ fun NongGaOnNav(
                                 }
                             },
                             icon = {
-                                if (icon != null) {
-                                    Icon(icon, contentDescription = label)
-                                } else {
-                                    Icon(
+                                when (route) {
+                                    Routes.COMPARE -> Icon(
                                         painter = painterResource(R.drawable.ic_nav_chart),
                                         contentDescription = label,
                                     )
+                                    Routes.RAW -> Icon(
+                                        painter = painterResource(R.drawable.ic_nav_raw),
+                                        contentDescription = label,
+                                    )
+                                    else -> Icon(icon!!, contentDescription = label)
                                 }
                             },
                             label = { Text(label) },
@@ -113,6 +120,13 @@ fun NongGaOnNav(
                     CompareViewModel(container.repository)
                 }
                 CompareScreen(viewModel = viewModel)
+            }
+
+            composable(Routes.RAW) {
+                val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<RawViewModel> {
+                    RawViewModel(container.repository)
+                }
+                RawScreen(viewModel = viewModel)
             }
 
             composable(Routes.SETTINGS) {

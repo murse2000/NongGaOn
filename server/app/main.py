@@ -207,6 +207,22 @@ async def auctions(
         raise _upstream_error(exc) from exc
 
 
+@app.get("/api/v1/raw")
+async def raw(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    date: str | None = Query(None),
+) -> dict:
+    """정규화 전 원본 데이터 (BIX5·한국청과·법인별가격 원본 행 묶음)."""
+    _check_market(market)
+    master = _item_or_404(item)
+    try:
+        date_str = date or await pricing.latest_trade_date(market)
+        return await pricing.raw_all(market, master, date_str)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+
+
 @app.get("/api/v1/sources")
 async def sources() -> dict:
     return {

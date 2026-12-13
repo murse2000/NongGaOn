@@ -118,6 +118,13 @@ class PriceRepository(
         return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
     }
 
+    /** 원본 데이터는 캐시 없이 서버에서 직접 조회한다 */
+    suspend fun raw(market: Market, item: ItemMaster, date: String? = null): com.nonggaon.app.data.model.RawResponse =
+        api.raw(market.code, item.itemId, date)
+
+    suspend fun rawJson(market: Market, item: ItemMaster, date: String? = null): String =
+        api.rawJson(market.code, item.itemId, date)
+
     suspend fun corps(market: Market, item: ItemMaster, date: String? = null): FetchResult<CorpsResponse> {
         val response = api.corps(market.code, item.itemId, date)
         return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())

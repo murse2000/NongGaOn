@@ -337,6 +337,96 @@ class PricingService:
         self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
         return result
 
+    async def raw_all(
+        self,
+        market: str,
+        item: ItemMaster,
+        date_str: str,
+    ) -> dict:
+        """정규화 전 원본 데이터 묶음 (Raw 탭 조회용).
+
+        - BIX5 품종별가격 원본 행
+        - 한국청과 당일시세 원본 행 (파싱 후 행 단위)
+        - 법인별가격 원본 행 (해당 품목코드 필터)
+        """
+        market_code = MARKETS[market]
+        cache_key = f"raw|v1|{market}|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+
+        itm_cd = await self.resolve_itm_cd(item, market, std_date=date_str)
+        sources: list[dict] = []
+
+        # 1) BIX5 품종별가격 원본
+        try:
+            bix_rows = await self._client.price_series(
+                market_code,
+                item.handl_clss_cd,
+                item.rptv_itm_cd,
+                itm_cd,
+                date_str,
+                date_str,
+                grd_cd="0",
+            )
+        except Exception as exc:
+            logger.warning("raw BIX 조회 실패: %s", exc)
+            bix_rows = []
+        sources.append(
+            {"name": "BIX5 품종별가격 원본", "url": f"{'https://db.garak.co.kr:9443'}/shares/{'423d5275f3c941269c2f2ef5280c6b4e'}", "rows": bix_rows}
+        )
+
+        # 2) 한국청과 당일시세 원본 행
+        hkck_rows: list[dict] = []
+        if self._hkck is not None:
+            try:
+                hkck_rows = [
+                    r
+                    for r in await self._hkck.fetch_rows(date_str, item.name)
+                    if r.get("itemName") == item.name
+                ]
+            except Exception as exc:
+                logger.warning("raw hkck 조회 실패: %s", exc)
+        sources.append(
+            {"name": "한국청과 당일시세 원본", "url": "https://www.hkck.co.kr/price/today_pum.aspx", "rows": hkck_rows}
+        )
+
+        # 3) 법인별가격 원본 (품목코드 필터)
+        try:
+            corp_rows_all = await self._client.query(
+                CORP_BIX_ID,
+                {
+                    "mrktDiv": market_code,
+                    "startDate": date_str,
+                    "stdDate": date_str,
+                    "endDate": date_str,
+                    "handlClssCd": "2",
+                    "selectedItmCd": "",
+                    "selectedRptvItmCd": "",
+                    "selectedItmNm": "",
+                    "unitQty": "",
+                },
+            )
+            corp_rows = [
+                r for r in corp_rows_all if str(r.get("품목코드", "")) == item.rptv_itm_cd
+            ]
+        except Exception as exc:
+            logger.warning("raw 법인별 조회 실패: %s", exc)
+            corp_rows = []
+        sources.append(
+            {"name": "법인별가격 원본", "url": "https://db.garak.co.kr:9443/shares/4a0df2d884b8af00bf113c84a1bc84f3", "rows": corp_rows}
+        )
+
+        result = {
+            "market": market,
+            "itemId": item.item_id,
+            "itemName": item.name,
+            "date": date_str,
+            "sources": sources,
+        }
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
     async def corporations(
         self,
         market: str,
