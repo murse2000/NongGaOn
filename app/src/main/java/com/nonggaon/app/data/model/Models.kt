@@ -115,6 +115,24 @@ data class SourcesResponse(
     val corporations: List<CorporationItem> = emptyList(),
 )
 
+/** 개별 낙찰 행 (한국청과 당일시세 행 단위 경락가) */
+data class AuctionRow(
+    val itemName: String = "",
+    val breedName: String = "",
+    val spec: String = "",
+    val grade: String = "",
+    val quantity: Double = 0.0,
+    val price: Double = 0.0,
+)
+
+data class AuctionsResponse(
+    val market: String = "GARAK",
+    val itemId: String = "",
+    val date: String = "",
+    val source: String = "",
+    val rows: List<AuctionRow> = emptyList(),
+)
+
 /** 품목+시장+일자 대표 시세 (홈 화면 카드용 도메인 모델) */
 data class ItemDaily(
     val item: ItemMaster,

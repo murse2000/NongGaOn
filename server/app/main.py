@@ -191,6 +191,22 @@ async def corps(
         raise _upstream_error(exc) from exc
 
 
+@app.get("/api/v1/auctions")
+async def auctions(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    date: str | None = Query(None),
+) -> dict:
+    """일자별 개별 낙찰 내역 (행 단위 경락가, 한국청과 수집)."""
+    _check_market(market)
+    master = _item_or_404(item)
+    try:
+        date_str = date or await pricing.latest_trade_date(market)
+        return await pricing.auctions(market, master, date_str)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+
+
 @app.get("/api/v1/sources")
 async def sources() -> dict:
     return {

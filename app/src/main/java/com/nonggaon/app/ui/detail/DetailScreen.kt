@@ -33,6 +33,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +58,21 @@ fun DetailScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val latest = state.latest
+    var showDatePicker by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    if (showDatePicker) {
+        val initial = state.selectedDate?.let { com.nonggaon.app.util.parseYyyymmdd(it) }
+            ?: latest?.let { com.nonggaon.app.util.parseYyyymmdd(it.date) }
+            ?: java.time.LocalDate.now()
+        com.nonggaon.app.ui.components.NongGaOnDatePickerDialog(
+            initialDate = initial,
+            onDismiss = { showDatePicker = false },
+            onSelect = { picked ->
+                showDatePicker = false
+                viewModel.selectDate(com.nonggaon.app.data.repository.yyyymmdd(picked))
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -139,7 +155,31 @@ fun DetailScreen(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+
+            // 일자 선택
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (state.selectedDate != null) {
+                        "${com.nonggaon.app.util.formatKoreanDate(state.selectedDate!!)} 시세"
+                    } else {
+                        "최신 거래일 시세"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.TextButton(onClick = { showDatePicker = true }) {
+                    Text("날짜 선택")
+                }
+                if (state.selectedDate != null) {
+                    androidx.compose.material3.TextButton(onClick = { viewModel.selectDate(null) }) {
+                        Text("최신으로")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
 
            // 핵심 가격
             Card(
@@ -318,6 +358,24 @@ fun DetailScreen(
                 }
             }
 
+            // 일자별 개별 낙찰 내역 (행 단위 경락가)
+            val auctions = state.auctions
+            if (auctions != null && auctions.rows.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "일자별 낙찰 내역",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${formatKoreanDate(auctions.date)} · ${auctions.source} 기준 경락가 높은 순",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                AuctionListCard(auctions)
+            }
+
             if (state.fromCache) {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -330,6 +388,70 @@ fun DetailScreen(
         }
     }
 }
+
+/** 일자별 개별 낙찰 내역 카드 (경락가 높은 순, 상위 8개 + 전체 보기) */
+@Composable
+private fun AuctionListCard(auctions: com.nonggaon.app.data.model.AuctionsResponse) {
+    var expanded by androidx.compose.runtime.remember(auctions.date, auctions.itemId) {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val sorted = auctions.rows.sortedByDescending { it.price }
+    val visible = if (expanded) sorted else sorted.take(8)
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            visible.forEachIndexed { index, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = row.breedName.ifBlank { row.itemName },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = listOf(row.spec, row.grade.takeIf { it.isNotBlank() }?.let { "$it 등급" }, "수량 ${formatQty(row.quantity)}")
+                                .filterNotNull()
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "${formatPrice(row.price)}원",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (index < visible.lastIndex) {
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    )
+                }
+            }
+            if (sorted.size > 8) {
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.material3.TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text(if (expanded) "접기" else "전체 ${sorted.size}건 보기")
+                }
+            }
+        }
+    }
+}
+
+private fun formatQty(quantity: Double): String =
+    if (quantity == quantity.toLong().toDouble()) quantity.toLong().toString() else quantity.toString()
 
 @Composable
 private fun StatCard(modifier: Modifier, label: String, value: String) {

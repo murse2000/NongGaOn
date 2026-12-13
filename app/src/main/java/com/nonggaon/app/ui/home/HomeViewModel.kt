@@ -19,6 +19,8 @@ data class HomeUiState(
     val fromCache: Boolean = false,
     val error: String? = null,
     val latestDateLabel: String? = null,
+    /** 선택한 조회 일자 (null = 최신 거래일) */
+    val selectedDate: String? = null,
 )
 
 class HomeViewModel(private val repository: PriceRepository) : ViewModel() {
@@ -32,23 +34,30 @@ class HomeViewModel(private val repository: PriceRepository) : ViewModel() {
 
     fun selectMarket(market: Market) {
         if (_state.value.market == market && _state.value.items.isNotEmpty()) return
-        load(market)
+        load(market, date = _state.value.selectedDate)
+    }
+
+    /** 일자 선택(null이면 최신 거래일) */
+    fun selectDate(date: String?) {
+        if (date == _state.value.selectedDate) return
+        load(_state.value.market, date = date)
     }
 
     fun refresh() {
-        load(_state.value.market, refreshing = true)
+        load(_state.value.market, date = _state.value.selectedDate, refreshing = true)
     }
 
-    private fun load(market: Market, refreshing: Boolean = false) {
+    private fun load(market: Market, date: String? = null, refreshing: Boolean = false) {
         viewModelScope.launch {
             _state.value = _state.value.copy(
                 market = market,
+                selectedDate = date,
                 loading = _state.value.items.isEmpty(),
                 refreshing = refreshing,
                 error = null,
             )
             try {
-                val result = repository.dailySummaries(DEFAULT_ITEMS, market)
+                val result = repository.dailySummaries(DEFAULT_ITEMS, market, date)
                 val dateLabel = result.data.firstOrNull()?.point?.date
                 _state.value = _state.value.copy(
                     loading = false,

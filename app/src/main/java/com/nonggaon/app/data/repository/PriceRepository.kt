@@ -45,9 +45,13 @@ class PriceRepository(
      * 시장 요약 + 품목별 최근 추이(스파크라인) 동시 조회.
      * 서버 실패 시 캐시의 최신 일자 요약으로 대체하고 출처를 표시한다.
      */
-    suspend fun dailySummaries(items: List<ItemMaster>, market: Market): FetchResult<List<ItemDaily>> {
+    suspend fun dailySummaries(
+        items: List<ItemMaster>,
+        market: Market,
+        date: String? = null,
+    ): FetchResult<List<ItemDaily>> {
         return try {
-            val summary = api.summary(market.code)
+            val summary = api.summary(market.code, date)
             dao.insertAll(summary.items.map { it.toEntity(System.currentTimeMillis()) })
 
             val sparklines = coroutineScope {
@@ -102,6 +106,15 @@ class PriceRepository(
     suspend fun grades(market: Market, item: ItemMaster, date: String? = null): FetchResult<GradesResponse> {
         val response = api.grades(market.code, item.itemId, date)
         dao.insertAll(response.grades.map { it.toEntity(System.currentTimeMillis()) })
+        return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
+    }
+
+    suspend fun auctions(
+        market: Market,
+        item: ItemMaster,
+        date: String? = null,
+    ): FetchResult<com.nonggaon.app.data.model.AuctionsResponse> {
+        val response = api.auctions(market.code, item.itemId, date)
         return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
     }
 

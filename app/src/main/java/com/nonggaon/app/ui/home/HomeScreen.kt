@@ -31,6 +31,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,21 @@ fun HomeScreen(
     onItemClick: (itemId: String, market: Market) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
+    var showDatePicker by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    if (showDatePicker) {
+        val initial = state.selectedDate?.let { com.nonggaon.app.util.parseYyyymmdd(it) }
+            ?: state.latestDateLabel?.let { com.nonggaon.app.util.parseYyyymmdd(it) }
+            ?: java.time.LocalDate.now()
+        com.nonggaon.app.ui.components.NongGaOnDatePickerDialog(
+            initialDate = initial,
+            onDismiss = { showDatePicker = false },
+            onSelect = { picked ->
+                showDatePicker = false
+                viewModel.selectDate(com.nonggaon.app.data.repository.yyyymmdd(picked))
+            },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -66,6 +82,13 @@ fun HomeScreen(
         MarketSegmentedControl(
             selected = state.market,
             onSelect = viewModel::selectMarket,
+        )
+
+        DateSelectionRow(
+            selectedDate = state.selectedDate,
+            latestLabel = state.latestDateLabel,
+            onPickDate = { showDatePicker = true },
+            onResetToLatest = { viewModel.selectDate(null) },
         )
 
         Box(modifier = Modifier.weight(1f)) {
@@ -159,6 +182,40 @@ private fun HomeHeader(
                 contentDescription = "새로고침",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun DateSelectionRow(
+    selectedDate: String?,
+    latestLabel: String?,
+    onPickDate: () -> Unit,
+    onResetToLatest: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (selectedDate != null) {
+                "${formatKoreanDate(selectedDate)} 시세"
+            } else {
+                "최신 거래일 시세"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.TextButton(onClick = onPickDate) {
+            Text("날짜 선택")
+        }
+        if (selectedDate != null) {
+            androidx.compose.material3.TextButton(onClick = onResetToLatest) {
+                Text("최신으로")
+            }
         }
     }
 }

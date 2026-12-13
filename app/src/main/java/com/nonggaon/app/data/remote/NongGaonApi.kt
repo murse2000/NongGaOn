@@ -2,6 +2,7 @@ package com.nonggaon.app.data.remote
 
 import com.google.gson.Gson
 import com.nonggaon.app.data.local.AppPreferences
+import com.nonggaon.app.data.model.AuctionsResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
 import com.nonggaon.app.data.model.PricesResponse
@@ -27,8 +28,15 @@ class NongGaonApi(
 
     suspend fun meta(): ServerMeta = get("api/v1/meta", ServerMeta::class.java)
 
-    suspend fun summary(market: String): SummaryResponse =
-        get("api/v1/summary?market=$market", SummaryResponse::class.java)
+    suspend fun summary(market: String, date: String? = null): SummaryResponse {
+        val dateParam = if (date != null) "&date=$date" else ""
+        return get("api/v1/summary?market=$market$dateParam", SummaryResponse::class.java)
+    }
+
+    suspend fun auctions(market: String, itemId: String, date: String? = null): AuctionsResponse {
+        val dateParam = if (date != null) "&date=$date" else ""
+        return get("api/v1/auctions?market=$market&item=$itemId$dateParam", AuctionsResponse::class.java)
+    }
 
     suspend fun prices(
         market: String,

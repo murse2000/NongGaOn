@@ -2,6 +2,7 @@ package com.nonggaon.app.ui.detail
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nonggaon.app.data.model.AuctionsResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.DEFAULT_ITEMS
 import com.nonggaon.app.data.model.GradesResponse
@@ -23,10 +24,20 @@ data class DetailUiState(
     val selectedUnit: String? = null,
     val grades: GradesResponse? = null,
     val corps: CorpsResponse? = null,
+    val auctions: AuctionsResponse? = null,
     val error: String? = null,
     val fromCache: Boolean = false,
+    /** 선택한 조회 일자 (null = 최신 거래일) */
+    val selectedDate: String? = null,
 ) {
-    val latest: PricePoint? get() = points.lastOrNull()
+    /** 선택 일자의 행 우선, 없으면 시계열 마지막 행 */
+    val latest: PricePoint?
+        get() {
+            if (selectedDate != null) {
+                points.lastOrNull { it.date == selectedDate }?.let { return it }
+            }
+            return points.lastOrNull()
+        }
 }
 
 class DetailViewModel(
@@ -53,6 +64,13 @@ class DetailViewModel(
         applyUnit(unit)
     }
 
+    /** 일자 선택: 등급별·법인별·낙찰 내역을 해당 날짜로 다시 조회한다 */
+    fun selectDate(date: String?) {
+        if (date == _state.value.selectedDate) return
+        _state.value = _state.value.copy(selectedDate = date, grades = null, corps = null, auctions = null)
+        viewModelScope.launch { loadAux(date) }
+    }
+
     private fun load(days: Int) {
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, days = days, error = null)
@@ -76,12 +94,18 @@ class DetailViewModel(
                 return@launch
             }
 
-            // 등급별·법인별은 보조 데이터라 실패해도 차트를 막지 않는다
-            runCatching { repository.grades(market, item) }
-                .onSuccess { _state.value = _state.value.copy(grades = it.data) }
-            runCatching { repository.corps(market, item) }
-                .onSuccess { _state.value = _state.value.copy(corps = it.data) }
+            loadAux(null)
         }
+    }
+
+    private suspend fun loadAux(date: String?) {
+        // 등급별·법인별·낙찰 내역은 보조 데이터라 실패해도 차트를 막지 않는다
+        runCatching { repository.grades(market, item, date) }
+            .onSuccess { _state.value = _state.value.copy(grades = it.data) }
+        runCatching { repository.corps(market, item, date) }
+            .onSuccess { _state.value = _state.value.copy(corps = it.data) }
+        runCatching { repository.auctions(market, item, date) }
+            .onSuccess { _state.value = _state.value.copy(auctions = it.data) }
     }
 
     private fun applyUnit(unit: String?) {

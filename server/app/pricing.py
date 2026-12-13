@@ -300,6 +300,38 @@ class PricingService:
             cursor += timedelta(days=1)
         return points
 
+    async def auctions(
+        self,
+        market: str,
+        item: ItemMaster,
+        date_str: str,
+    ) -> dict:
+        """개별 낙찰 내역 (한국청과 당일시세 행 단위 경락가).
+
+        가락 BIX5 품종별가격은 집계(평균/최고/최저)만 제공하므로,
+        행 단위 낙찰가는 한국청과 당일시세현황에서 수집한다.
+        """
+        cache_key = f"auctions|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        result: dict = {
+            "market": market,
+            "itemId": item.item_id,
+            "date": date_str,
+            "source": "한국청과 당일시세",
+            "rows": [],
+        }
+        if self._hkck is not None:
+            try:
+                rows = await self._hkck.fetch_rows(date_str, item.name)
+            except Exception as exc:
+                logger.warning("hkck 낙찰내역 조회 실패(%s %s): %s", item.item_id, date_str, exc)
+                rows = []
+            result["rows"] = [r for r in rows if r.get("itemName") == item.name]
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
     async def corporations(
         self,
         market: str,
