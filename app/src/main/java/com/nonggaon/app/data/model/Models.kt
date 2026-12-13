@@ -135,21 +135,6 @@ data class AuctionsResponse(
     val rows: List<AuctionRow> = emptyList(),
 )
 
-/** Raw 탭용 원본 데이터 응답 (정규화 전 원본 행) */
-data class RawSource(
-    val name: String = "",
-    val url: String = "",
-    val rows: List<Map<String, Any?>> = emptyList(),
-)
-
-data class RawResponse(
-    val market: String = "GARAK",
-    val itemId: String = "",
-    val itemName: String = "",
-    val date: String = "",
-    val sources: List<RawSource> = emptyList(),
-)
-
 /** 품목+시장+일자 대표 시세 (홈 화면 카드용 도메인 모델) */
 data class ItemDaily(
     val item: ItemMaster,

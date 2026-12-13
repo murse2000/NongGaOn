@@ -6,7 +6,6 @@ import com.nonggaon.app.data.model.AuctionsResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
 import com.nonggaon.app.data.model.PricesResponse
-import com.nonggaon.app.data.model.RawResponse
 import com.nonggaon.app.data.model.ServerMeta
 import com.nonggaon.app.data.model.SourcesResponse
 import com.nonggaon.app.data.model.SummaryResponse
@@ -60,18 +59,6 @@ class NongGaonApi(
     }
 
     suspend fun sources(): SourcesResponse = get("api/v1/sources", SourcesResponse::class.java)
-
-    /** 정규화 전 원본 데이터 (Raw 탭) */
-    suspend fun raw(market: String, itemId: String, date: String? = null): RawResponse {
-        val dateParam = if (date != null) "&date=$date" else ""
-        return get("api/v1/raw?market=$market&item=$itemId$dateParam", RawResponse::class.java)
-    }
-
-    /** Raw 응답 원본 JSON 문자열 (복사/공유용) */
-    suspend fun rawJson(market: String, itemId: String, date: String? = null): String {
-        val dateParam = if (date != null) "&date=$date" else ""
-        return getRaw("api/v1/raw?market=$market&item=$itemId$dateParam")
-    }
 
     /** 서버 경유 최신 릴리즈 (GitHub 프록시). 응답 원본 JSON 문자열 반환 */
     suspend fun appLatestRaw(): String = getRaw("api/app/latest")

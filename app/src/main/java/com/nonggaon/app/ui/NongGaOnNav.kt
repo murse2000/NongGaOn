@@ -30,8 +30,7 @@ import com.nonggaon.app.ui.detail.DetailScreen
 import com.nonggaon.app.ui.detail.DetailViewModel
 import com.nonggaon.app.ui.home.HomeScreen
 import com.nonggaon.app.ui.home.HomeViewModel
-import com.nonggaon.app.ui.raw.RawScreen
-import com.nonggaon.app.ui.raw.RawViewModel
+import com.nonggaon.app.ui.links.LinksScreen
 import com.nonggaon.app.ui.settings.SettingsScreen
 
 object Routes {
@@ -61,7 +60,7 @@ fun NongGaOnNav(
                     val destinations = listOf(
                         Triple(Routes.HOME, "시세홈", Icons.Filled.Home),
                         Triple(Routes.COMPARE, "법인비교", null),
-                        Triple(Routes.RAW, "RAW", null),
+                        Triple(Routes.RAW, "링크", null),
                         Triple(Routes.SETTINGS, "설정", Icons.Filled.Settings),
                     )
                     destinations.forEach { (route, label, icon) ->
@@ -85,7 +84,7 @@ fun NongGaOnNav(
                                         contentDescription = label,
                                     )
                                     Routes.RAW -> Icon(
-                                        painter = painterResource(R.drawable.ic_nav_raw),
+                                        painter = painterResource(R.drawable.ic_nav_link),
                                         contentDescription = label,
                                     )
                                     else -> Icon(icon!!, contentDescription = label)
@@ -123,10 +122,7 @@ fun NongGaOnNav(
             }
 
             composable(Routes.RAW) {
-                val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<RawViewModel> {
-                    RawViewModel(container.repository)
-                }
-                RawScreen(viewModel = viewModel)
+                LinksScreen()
             }
 
             composable(Routes.SETTINGS) {
