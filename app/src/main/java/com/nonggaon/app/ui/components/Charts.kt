@@ -2,6 +2,8 @@ package com.nonggaon.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,13 +81,14 @@ fun Sparkline(
     }
 }
 
-/** 기간 가격 차트 (라인 + 그라데이션 영역 + 그리드) */
+/** 기간 가격 차트 (라인 + 그라데이션 영역 + 그리드 + 날짜/가격 축 라벨) */
 @Composable
 fun PriceChart(
     values: List<Double>,
     modifier: Modifier = Modifier,
     height: Dp = 220.dp,
     lineColor: androidx.compose.ui.graphics.Color = UpRed,
+    dates: List<String> = emptyList(),
 ) {
     Box(modifier = modifier.fillMaxWidth().height(height)) {
         if (values.size < 2) {
@@ -101,7 +104,57 @@ fun PriceChart(
         val fillBrush = Brush.verticalGradient(
             colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f)),
         )
-        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp)) {
+        // 가격축 라벨 (최고/중간/최저) — normalize 패딩 기준 그리드와 근사 정렬
+        val minV = values.min()
+        val maxV = values.max()
+        val midV = (minV + maxV) / 2.0
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxSize()
+                .padding(end = 2.dp, top = 6.dp, bottom = 6.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End,
+        ) {
+            listOf(maxV, midV, minV).forEach { v ->
+                Text(
+                    text = com.nonggaon.app.util.formatPrice(v),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        // 날짜축 라벨 (시작/중간/마지막 거래일)
+        if (dates.size >= 2) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 60.dp, bottom = 2.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = com.nonggaon.app.util.formatShortDate(dates.first()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = com.nonggaon.app.util.formatShortDate(dates[dates.size / 2]),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = com.nonggaon.app.util.formatShortDate(dates.last()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 4.dp, end = 56.dp, top = 8.dp, bottom = 22.dp),
+        ) {
             val normalized = normalize(values)
             val stepX = size.width / (normalized.size - 1)
             // 가로 그리드 3선

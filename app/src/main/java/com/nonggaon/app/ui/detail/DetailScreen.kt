@@ -216,7 +216,24 @@ fun DetailScreen(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    PriceChart(values = state.points.map { it.avgPrice })
+                    // 차트 날짜 범위 안내
+                    val chartRange = state.points.firstOrNull()?.date?.let { start ->
+                        state.points.lastOrNull()?.date?.let { end ->
+                            "${com.nonggaon.app.util.formatKoreanDate(start)} ~ ${com.nonggaon.app.util.formatKoreanDate(end)}"
+                        }
+                    }
+                    if (chartRange != null) {
+                        Text(
+                            text = chartRange,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    PriceChart(
+                        values = state.points.map { it.avgPrice },
+                        dates = state.points.map { it.date },
+                    )
 
                     Spacer(Modifier.height(10.dp))
                     // 기간 선택
