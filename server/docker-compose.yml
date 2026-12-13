@@ -14,8 +14,16 @@ services:
       - "8090:8090"
     volumes:
       - ./data:/data
+    networks:
+      - default
+      # Caddy 리버스프록시와 통신하기 위한 네트워크 합류
+      - appflowy_default
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  appflowy_default:
+    external: true

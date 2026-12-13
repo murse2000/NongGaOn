@@ -23,8 +23,8 @@ android {
         applicationId = "com.nonggaon.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -33,8 +33,8 @@ android {
 
         buildConfigField("String", "GITHUB_OWNER", "\"murse2000\"")
         buildConfigField("String", "GITHUB_REPO", "\"NongGaOn\"")
-        // 시세 서버 기본 주소 (crazyoh-server, 설정에서 변경 가능)
-        buildConfigField("String", "SERVER_BASE_URL", "\"http://192.168.1.201:8090\"")
+        // 시세 서버 기본 주소 (nonggaon.dalbear.com, 설정에서 변경 가능)
+        buildConfigField("String", "SERVER_BASE_URL", "\"https://nonggaon.dalbear.com\"")
     }
 
     signingConfigs {
