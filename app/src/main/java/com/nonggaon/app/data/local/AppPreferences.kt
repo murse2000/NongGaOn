@@ -41,6 +41,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
         set(value) = prefs.edit { putLong(KEY_LAST_UPDATE_CHECK, value) }
 
+    /** 마지막으로 연결에 성공한 서버 주소 (폴백 우선순위용) */
+    var lastGoodServerUrl: String
+        get() = prefs.getString(KEY_LAST_GOOD_URL, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_LAST_GOOD_URL, value.trimEnd('/')) }
+
     /** 사용자가 본 릴리즈 태그 (다시 묻지 않기) */
     var dismissedReleaseTag: String
         get() = prefs.getString(KEY_DISMISSED_TAG, "") ?: ""
@@ -53,6 +58,7 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_UPDATE = "auto_update_check"
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
         private const val KEY_DISMISSED_TAG = "dismissed_release_tag"
+        private const val KEY_LAST_GOOD_URL = "last_good_server_url"
 
         /** 글자 크기 단계별 배율 */
         fun fontScaleFor(level: Int): Float = when (level) {

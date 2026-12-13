@@ -61,7 +61,24 @@ class NongGaonApi(
     }
 
     suspend fun getRaw(path: String): String = withContext(Dispatchers.IO) {
-        val url = "${prefs.serverBaseUrl}/$path"
+        // 주소 폴백: 마지막 성공 주소 → 설정 주소 → 기본 후보 순으로 시도한다.
+        // (집 공유기 헤어핀 NAT 등으로 도메인 접속이 안 될 때 LAN 주소로 자동 전환)
+        val candidates = candidateBaseUrls()
+        var lastError: IOException? = null
+        for (baseUrl in candidates) {
+            try {
+                val body = getOnce(baseUrl, path)
+                prefs.lastGoodServerUrl = baseUrl
+                return@withContext body
+            } catch (e: IOException) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IOException("서버에 연결할 수 없습니다")
+    }
+
+    private fun getOnce(baseUrl: String, path: String): String {
+        val url = "$baseUrl/$path"
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "NongGaOn-Android")
@@ -73,14 +90,33 @@ class NongGaonApi(
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code}: ${body.take(200)}")
             }
-            body
+            return body
         }
     }
 
+    private fun candidateBaseUrls(): List<String> {
+        val ordered: List<String> = mutableListOf<String>().apply {
+            add(prefs.lastGoodServerUrl)
+            add(prefs.serverBaseUrl)
+            addAll(DEFAULT_BASE_URLS)
+        }
+        return ordered
+            .map { it.trimEnd('/') }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
     companion object {
+        /** 기본 서버 주소 후보 (도메인 → LAN → Tailscale 순) */
+        private val DEFAULT_BASE_URLS = listOf(
+            "https://nonggaon.dalbear.com",
+            "http://192.168.1.201:8090",
+            "http://100.115.233.123:8090",
+        )
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
