@@ -68,8 +68,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8090
 
 `local.properties`에 `sdk.dir`를 지정해야 합니다(GitHub Actions에서는 자동).
 
-기본 시세 서버 주소는 `http://192.168.1.201:8090`이며
-앱 설정 → 시세 서버에서 변경할 수 있습니다(LAN cleartext 허용 설정 포함).
+기본 시세 서버 주소는 `https://nonggaon.dalbear.com` (crazyoh-server의 Caddy 리버스프록시 경유)이며
+앱 설정 → 시세 서버에서 변경할 수 있습니다. LAN(`192.168.1.201:8090`)·Tailscale 주소도 허용돼 있습니다.
 
 ## 자동 업데이트 (GitHub 릴리즈)
 
