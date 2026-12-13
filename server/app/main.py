@@ -62,7 +62,7 @@ def _item_or_404(item_id: str):
 
 
 def _check_market(market: str) -> str:
-    if market not in MARKETS and market not in ALL_MARKET_CODES:
+    if market not in MARKETS and market not in ALL_MARKET_CODES and market != "SANJI":
         raise HTTPException(status_code=400, detail=f"알 수 없는 시장: {market}")
     return market
 
@@ -119,6 +119,7 @@ async def markets() -> dict:
         if code in ("GARAK", "GANGSEO"):
             continue
         result.append({"code": code, "name": name, "source": "aT도매유통정보"})
+    result.append({"code": "SANJI", "name": "산지공판장", "source": "aT산지공판장"})
     return {"markets": result}
 
 
@@ -126,6 +127,8 @@ async def markets() -> dict:
 async def summary(market: str = Query("GARAK"), date: str | None = Query(None)) -> dict:
     _check_market(market)
     try:
+        if market == "SANJI":
+            return await pricing.local_summary(date)
         if PricingService.is_national(market):
             return await pricing.national_summary(market, date)
         return await pricing.summary(market, date)
@@ -143,7 +146,11 @@ async def prices(
     _check_market(market)
     master = _item_or_404(item)
     try:
-        if PricingService.is_national(market):
+        if market == "SANJI":
+            end = parse(pricing.local_latest_date())
+            start = end - timedelta(days=days - 1)
+            points = await pricing.local_series(master, fmt(start), fmt(end))
+        elif PricingService.is_national(market):
             end = parse(await pricing.national_latest_date(market))
             start = end - timedelta(days=days - 1)
             points = await pricing.national_series(market, master, fmt(start), fmt(end))
@@ -178,7 +185,9 @@ async def prices_range(
     if end_date < start_date or (end_date - start_date).days > 92:
         raise HTTPException(status_code=400, detail="조회 기간은 최대 92일입니다")
     try:
-        if PricingService.is_national(market):
+        if market == "SANJI":
+            points = await pricing.local_series(master, start, end)
+        elif PricingService.is_national(market):
             points = await pricing.national_series(market, master, start, end)
         else:
             points = await pricing.series(market, master, start, end, grade_cd=grade)
@@ -196,6 +205,9 @@ async def grades(
     _check_market(market)
     master = _item_or_404(item)
     try:
+        if market == "SANJI":
+            date_str = date or pricing.local_latest_date()
+            return {"market": market, "itemId": item, "date": date_str, "grades": []}
         if PricingService.is_national(market):
             # 전국 시장은 등급별 집계가 없음
             date_str = date or await pricing.national_latest_date(market)
@@ -216,6 +228,21 @@ async def corps(
     _check_market(market)
     master = _item_or_404(item)
     try:
+        if market == "SANJI":
+            date_str = date or pricing.local_latest_date()
+            summary = await pricing.local_summary(date_str)
+            rep = next((i for i in summary["items"] if i["itemId"] == item), None)
+            return {
+                "market": market,
+                "itemId": item,
+                "date": date_str,
+                "itemName": master.name,
+                "todayAvg": rep["avgPrice"] if rep else 0.0,
+                "todayMax": rep["maxPrice"] if rep else 0.0,
+                "todayLow": rep["lowPrice"] if rep else 0.0,
+                "dayRate": rep["dayRate"] if rep else 0.0,
+                "corporations": [],
+            }
         if PricingService.is_national(market):
             date_str = date or await pricing.national_latest_date(market)
             summary = await pricing.national_summary(market, date_str)
@@ -247,6 +274,9 @@ async def auctions(
     _check_market(market)
     master = _item_or_404(item)
     try:
+        if market == "SANJI":
+            date_str = date or pricing.local_latest_date()
+            return await pricing.local_auctions(master, date_str)
         if PricingService.is_national(market):
             date_str = date or await pricing.national_latest_date(market)
             return await pricing.national_auctions(market, master, date_str)

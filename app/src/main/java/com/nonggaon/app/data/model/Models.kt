@@ -33,7 +33,8 @@ enum class Market(val code: String, val displayName: String) {
     POHANG("POHANG", "포항"),
     WONJU("WONJU", "원주"),
     CHUNCHEON("CHUNCHEON", "춘천"),
-    GANGNEUNG("GANGNEUNG", "강릉");
+    GANGNEUNG("GANGNEUNG", "강릉"),
+    SANJI("SANJI", "산지공판장");
 
     companion object {
         fun fromCode(code: String): Market = entries.firstOrNull { it.code == code } ?: GARAK

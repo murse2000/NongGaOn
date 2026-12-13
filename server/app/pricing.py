@@ -629,6 +629,141 @@ class PricingService:
         self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
         return result
 
+    # ── 산지공판장 (aT localSale OpenAPI, 일 100건 제한 → 배치 수집 후 캐시 제공) ──
+
+    def local_latest_date(self) -> str:
+        """캐시에 저장된 산지공판장 데이터의 최신 날짜 (상류 호출 없이 캐시만 조회)."""
+        prefix = "local_rows|v1|"
+        dates = [
+            key[len(prefix) :]
+            for key in self._cache.keys_with_prefix(prefix)
+            if len(key) > len(prefix)
+        ]
+        return max(dates) if dates else fmt(today_kst())
+
+    async def collect_local_day(self, date_str: str) -> int:
+        """배치 전용: 산지공판장 하루 전체를 수집해 날짜별로 저장한다.
+
+        일일 API 한도(100건) 안에서 페이지 2회(행 1000건×2)로 하루 전체를 받는다.
+        앱 요청 경로는 이 저장본만 조회하며 상류를 호출하지 않는다.
+        """
+        if self._agro is None:
+            return 0
+        cache_key = f"local_rows|v1|{date_str}"
+        if self._cache.get(cache_key) is not None:
+            return 0
+        rows = await self._agro.fetch_local_sale(date_str)
+        if rows:
+            # 수집된 날짜는 확정 데이터라 무기한 캐시
+            self._cache.set(cache_key, rows, -1)
+        return len(rows)
+
+    async def local_rows(self, date_str: str) -> list[dict]:
+        """저장된 산지공판장 행만 조회한다 (상류 호출 없음)."""
+        cache_key = f"local_rows|v1|{date_str}"
+        cached = self._cache.get(cache_key)
+        return cached if cached is not None else []
+
+    async def local_summary(self, date_str: str | None) -> dict:
+        if not date_str:
+            date_str = self.local_latest_date()
+        cache_key = f"local_summary|v1|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+
+        items_out = []
+        for item in ITEMS:
+            # 품목별로 거래일이 다를 수 있어 최대 7일 거슬러 품목 최신 거래일을 찾는다 (캐시만 조회)
+            points: list[dict] = []
+            found_date = date_str
+            for back in range(7):
+                try_date = fmt(parse(date_str) - timedelta(days=back))
+                rows = await self.local_rows(try_date)
+                points = self._aggregate_item(rows, item, "SANJI", try_date)
+                if points:
+                    found_date = try_date
+                    break
+            if not points:
+                continue
+            for p in points:
+                p["source"] = "aT 산지공판장"
+            prev_date = fmt(parse(found_date) - timedelta(days=1))
+            rep = max(points, key=lambda p: float(p.get("_totalQty", 0)))
+            prev_rows = await self.local_rows(prev_date)
+            prev_points = self._aggregate_item(prev_rows, item, "SANJI", prev_date)
+            if prev_points:
+                prev_rep = max(prev_points, key=lambda p: float(p.get("_totalQty", 0)))
+                prev_avg = float(prev_rep.get("avgPrice", 0) or 0)
+                if prev_avg > 0:
+                    gap = float(rep["avgPrice"]) - prev_avg
+                    rep = {
+                        **rep,
+                        "dayGap": round(gap, 1),
+                        "dayRate": round(float(rep["avgPrice"]) / prev_avg * 100, 2),
+                    }
+            rep_with_units = {k: v for k, v in rep.items() if not k.startswith("_")}
+            rep_with_units["units"] = [
+                {k: v for k, v in p.items() if not k.startswith("_")} for p in points
+            ]
+            items_out.append(rep_with_units)
+
+        result = {"market": "SANJI", "date": date_str, "items": items_out}
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
+    async def local_series(
+        self, item: ItemMaster, start_date: str, end_date: str
+    ) -> list[dict]:
+        cache_key = f"local_series|v1|{item.item_id}|{start_date}|{end_date}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        points: list[dict] = []
+        cursor = parse(start_date)
+        end_d = parse(end_date)
+        while cursor <= end_d:
+            date_str = fmt(cursor)
+            rows = await self.local_rows(date_str)
+            day_points = self._aggregate_item(rows, item, "SANJI", date_str)
+            for p in day_points:
+                p["source"] = "aT 산지공판장"
+            points.extend(
+                {k: v for k, v in p.items() if not k.startswith("_")} for p in day_points
+            )
+            cursor += timedelta(days=1)
+        points.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
+        self._cache.set(cache_key, points, self._ttl_for(end_date, end_date))
+        return points
+
+    async def local_auctions(self, item: ItemMaster, date_str: str) -> dict:
+        cache_key = f"local_auctions|v1|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        rows = await self.local_rows(date_str)
+        out_rows = [
+            {
+                "itemName": item.name,
+                "breedName": r.get("breedName", ""),
+                "spec": r.get("spec", ""),
+                "grade": r.get("grade", ""),
+                "quantity": float(r.get("quantity", 0) or 0),
+                "price": float(r.get("price", 0) or 0),
+            }
+            for r in rows
+            if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+        ]
+        result = {
+            "market": "SANJI",
+            "itemId": item.item_id,
+            "date": date_str,
+            "source": "aT 산지공판장",
+            "rows": out_rows,
+        }
+        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        return result
+
     async def raw_all(
         self,
         market: str,
@@ -641,8 +776,27 @@ class PricingService:
         - 한국청과 당일시세 원본 행 (파싱 후 행 단위)
         - 법인별가격 원본 행 (해당 품목코드 필터)
         """
+        if market == "SANJI":
+            rows = await self.local_rows(date_str)
+            matched = [
+                r for r in rows
+                if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+            ]
+            return {
+                "market": market,
+                "itemId": item.item_id,
+                "itemName": item.name,
+                "date": date_str,
+                "sources": [
+                    {
+                        "name": "aT 산지공판장 원본 (localSale)",
+                        "url": "https://at.agromarket.kr/openApi/price/localSale.do",
+                        "rows": matched,
+                    }
+                ],
+            }
         if self.is_national(market):
-            rows = await self.national_rows(market, date_str)
+            rows = await self.national_rows(market, date_str, item)
             matched = [
                 r for r in rows
                 if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))

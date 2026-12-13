@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 
 import httpx
@@ -112,6 +113,8 @@ class AgroMarketClient:
     def __init__(self) -> None:
         self._client: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
+        # 산지공판장 OpenAPI 키 (서버 .env 전용, 코드/앱에 넣지 않는다)
+        self._service_key = os.environ.get("AGROMARKET_API_KEY", "")
 
     async def _http(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -162,3 +165,65 @@ class AgroMarketClient:
             if len(rows) < page_size:
                 break
         return all_rows
+
+    async def fetch_local_sale(self, date_yyyymmdd: str, max_pages: int = 5) -> list[dict]:
+        """산지공판장 경매 거래내역 전체 수집 (localSale.do, 페이지네이션).
+
+        응답 행을 도매시장 행 형식(itemName/breedName/spec/quantity/price)으로 정규화한다.
+        일일 API 호출 제한(100건) 하에서 페이지당 1000행씩 수집한다.
+        """
+        if not self._service_key:
+            logger.warning("AGROMARKET_API_KEY 미설정 — 산지공판장 수집 불가")
+            return []
+        http = await self._http()
+        all_rows: list[dict] = []
+        page = 1
+        while page <= max_pages:
+            resp = await http.get(
+                f"{BASE}/openApi/price/localSale.do",
+                params={
+                    "serviceKey": self._service_key,
+                    "apiType": "json",
+                    "pageNo": str(page),
+                    "saleDate": date_yyyymmdd,
+                },
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            if str(payload.get("status", "")).lower() != "success":
+                logger.warning("localSale 응답 오류: %s", payload.get("errorText"))
+                break
+            rows = payload.get("data") or []
+            for r in rows:
+                all_rows.append(
+                    {
+                        "date": str(r.get("saledate", date_yyyymmdd)),
+                        "marketName": str(r.get("cmpName", "")),
+                        "corpName": str(r.get("cmpName", "")),
+                        "itemName": str(r.get("pumName", "")),
+                        "breedName": str(r.get("goodName", "")),
+                        "spec": _local_spec(r),
+                        "quantity": _to_number(str(r.get("totQty", r.get("qty", "")))),
+                        "price": _to_number(str(r.get("cost", ""))),
+                        "origin": str(r.get("sanName", "")),
+                        "grade": str(r.get("lvCd", "")),
+                    }
+                )
+            total = int(payload.get("totCnt") or 0)
+            if not rows or len(all_rows) >= total:
+                break
+            page += 1
+        return all_rows
+
+
+def _local_spec(row: dict) -> str:
+    """산지공판장 행의 규격 문자열을 만든다 (danq=단량 기준)."""
+    danq = row.get("danq")
+    if danq in (None, ""):
+        return ""
+    try:
+        value = float(danq)
+        text = f"{value:g}kg" if float(value).is_integer() or True else str(danq)
+    except (TypeError, ValueError):
+        text = str(danq)
+    return text

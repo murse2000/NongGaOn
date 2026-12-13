@@ -9,6 +9,8 @@ services:
       GITHUB_REPO: ${GITHUB_REPO:-NongGaOn}
       # 캐시 비우기 관리자 토큰 (미설정 시 관리자 API 비활성)
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      # aT 산지공판장(localSale) OpenAPI 키 — 일 100건 제한, 배치 수집에만 사용
+      AGROMARKET_API_KEY: ${AGROMARKET_API_KEY:-}
     ports:
       # LAN/테일스케일에서 폰 앱이 접근할 수 있도록 전체 바인딩
       - "8090:8090"

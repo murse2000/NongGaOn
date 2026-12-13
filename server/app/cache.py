@@ -75,6 +75,14 @@ class SqliteCache:
             conn.execute("DELETE FROM response_cache WHERE cache_key = ?", (key,))
             conn.commit()
 
+    def keys_with_prefix(self, prefix: str) -> list[str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT cache_key FROM response_cache WHERE cache_key LIKE ?",
+                (prefix + "%",),
+            ).fetchall()
+        return [r["cache_key"] if isinstance(r, sqlite3.Row) else r[0] for r in rows]
+
     def clear(self) -> int:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM response_cache")
