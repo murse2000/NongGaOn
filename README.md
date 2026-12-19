@@ -14,7 +14,8 @@
 ```
 app/        안드로이드 앱 (Kotlin + Jetpack Compose, Material3)
 server/     시세 수집 서버 (Python FastAPI, Docker)
-  app/      수집 클라이언트(BIX5·한국청과·aT) / 집계(pricing) / 배치(collector) / 캐시(cache)
+  app/      수집 클라이언트(garak·hkck·agromarket) / 공통집계·매칭·TTL(common)
+            시장군 서비스(bix_service·national_service·local_service) / 배치(collector) / 캐시(cache)
   tests/    단위 테스트 (unittest)
 .github/    GitHub Actions (릴리즈, CI)
 screenshots/ UI 캡처 이미지
@@ -26,9 +27,12 @@ screenshots/ UI 캡처 이미지
 ## 수집·캐시 정책
 
 - **배치 수집기**(`server/app/collector.py`): 서버 기동 시 최신 거래일을, 매일 15:30(KST)에 당일 데이터를 수집해 SQLite에 날짜별로 저장합니다.
+  전국 시장은 시장별 최신 거래일을 1회만 탐색(`has_data`)해 그 날과 직전 거래일 요약을 수집하므로, 휴장일에 품목×역탐색 요청이 폭증하지 않습니다.
 - 앱 요청은 저장본을 읽어 즉시 응답하며, 배치에서만 상류를 호출합니다(일 100건 제한 보호).
-- TTL: 과거 거래일은 영구, 최신 거래일은 장중 30분 / 장 마감 후 6시간 / 휴장일 12시간. 빈 결과는 2분만 캐시합니다.
+- TTL: 과거 거래일은 영구, 최신 거래일은 장중 30분 / 장 마감(15:30) 후 6시간 / 휴장일 12시간. 빈 결과는 2분만 캐시합니다.
+- 전국 도매시장 수집은 사이트가 실제로 반환하는 페이지 크기(50행) 기준으로 다음 페이지를 이어 받습니다. 페이지당 상한(50행)을 넘겨 요청하면 1페이지에서 잘리므로 `SITE_PAGE_SIZE` 상수로 제한합니다.
 - 전국 도매시장·산지공판장 데이터는 `aT` 부류/품목 코드로 필터링하고, 품목 매칭은 `matches_item()`(정확한 품목명 또는 "품목(품종)" 품종명) 하나로 통일했습니다.
+- 전일 대비(`dayRate`)는 휴장일을 건너뛰어 직전 거래일과 비교합니다 (전국 시장 최대 5일, 산지공판장 최대 4일 전까지 저장본 탐색).
 
 ## 서버 API
 
@@ -36,7 +40,7 @@ screenshots/ UI 캡처 이미지
 |---|---|
 | `GET /health` | 헬스체크 |
 | `GET /api/v1/meta` | 서버 상태, 가락/강서 최신 거래일 |
-| `GET /api/v1/markets` | 지원 시장 목록 (가락·강서 + 전국 30 + 산지공판장) |
+| `GET /api/v1/markets` | 지원 시장 목록 (가락·강서 + 전국 30 + 산지공판장). `hasCorporations`로 법인별 비교 가능 시장 표시 |
 | `GET /api/v1/summary?market=&date=` | 기준일 품목별 대표 시세(단위별 가격 `units` 포함) |
 | `GET /api/v1/prices?market=&item=&days=&grade=` | 가격 시계열 (`grade=ALL` 등급 가중평균) |
 | `GET /api/v1/prices/range?market=&item=&start=&end=&grade=` | 기간 조회 (최대 92일) |
@@ -113,14 +117,14 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8090
 ## 테스트
 
 - 앱: `FormatTest`(가격·등락 포맷), `VersionCompareTest`(버전 비교) — `app/src/test`
-- 서버: `test_pricing.py`(등급 가중평균·품목 매칭·집계·TTL·실시간 테이블 파싱), `test_cache.py`(SQLite 캐시) — `server/tests`
+- 서버: `test_common.py`(등급 가중평균·품목 매칭·집계·TTL·실시간 테이블 파싱), `test_national_service.py`(휴장일 건너뛰기·전일 대비), `test_agromarket_client.py`(50행 페이지네이션), `test_cache.py`(SQLite 캐시) — `server/tests`
 - CI(`.github/workflows/ci.yml`): main 푸시/PR마다 앱·서버 단위 테스트 실행
 
 ## 앱 기능
 
-- **오늘의 시세**: 시장 선택(가로 스크롤 칩, 가락·강서·전국 30·산지공판장), 날짜 선택, 6품목 카드(평균·전일대비·최고/최저·단위별 평균가·스파크라인), 당겨서 새로고침, 오프라인 캐시 폴백
+- **오늘의 시세**: 시장 선택(가로 스크롤 칩, 서버 `/api/v1/markets` 목록을 캐시해 사용 — 서버에 시장이 추가되면 앱 업데이트 없이 노출), 날짜 선택, 6품목 카드(평균·전일대비·최고/최저·단위별 평균가·스파크라인), 당겨서 새로고침, 오프라인 캐시 폴백
 - **품목 상세**: 7/30/90일 차트(날짜축·가격축 라벨), 거래 단위 선택, 단위별 가격표, 등급별 가격, 전일/7일/전년 대비, 법인별 상위 비교, 일자별 개별 낙찰 내역
-- **법인비교**: 도매법인별 기준일 평균 낙찰가 막대 비교 (가락·강서)
+- **법인비교**: 도매법인별 기준일 평균 낙찰가 막대 비교 — 법인별가격을 제공하는 가락·강서 시장만 선택지로 표시
 - **링크**: 참고한 도매시장·청과법인 홈페이지 바로가기
 - **설정**: 글자 크기 모드(보통/크게/아주 크게, 즉시 전역 적용), 서버 주소·연결 테스트, 자동 업데이트, 오프라인 캐시 관리, 데이터 출처
 

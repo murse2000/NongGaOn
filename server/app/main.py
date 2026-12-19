@@ -1,7 +1,6 @@
 """농가온 시세 API 서버.
 
-가락·강서 도매시장 경매 시세를 앱에 공급한다.
-상위 데이터는 서울시농수산식품공사 유통정보시스템(BIX5)에서 수집한다.
+가락·강서시장(BIX5)과 전국 공영도매시장·산지공판장(aT) 경매 시세를 앱에 공급한다.
 앱 자동 업데이트용 GitHub 릴리즈 정보도 프록시한다.
 """
 
@@ -18,12 +17,16 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from .agromarket_client import ALL_MARKET_CODES, AgroMarketClient
+from .bix_service import BixService
 from .cache import SqliteCache
 from .collector import collector_loop
+from .common import fmt, parse, today_kst
 from .garak_client import GarakBixClient, GarakBixError
 from .hkck_client import HkckClient
 from .items import CORPORATIONS, ITEMS, ITEM_MAP, MARKETS
-from .pricing import PricingService, fmt, parse, today_kst
+from .local_service import MARKET as LOCAL_MARKET
+from .local_service import LocalService
+from .national_service import NationalService
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # httpx는 INFO 레벨에서 요청 URL(쿼리스트링 포함)을 로깅한다.
@@ -41,13 +44,15 @@ client = GarakBixClient()
 hkck_client = HkckClient()
 agro_client = AgroMarketClient()
 cache = SqliteCache(os.path.join(DATA_DIR, "cache.db"))
-pricing = PricingService(client, cache, hkck_client, agro_client)
+bix = BixService(client, cache, hkck_client)
+national = NationalService(agro_client, cache)
+local = LocalService(agro_client, cache)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # 기동 시 최신 거래일 수집 + 매일 15:30 KST 정기 수집 (일 100건 API 한도 보호)
-    collector_task = asyncio.create_task(collector_loop(pricing))
+    collector_task = asyncio.create_task(collector_loop(bix, national, local))
     try:
         yield
     finally:
@@ -58,6 +63,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="NongGaOn Sise API", version="1.0.0", lifespan=lifespan)
+
+BIX_MARKETS = set(MARKETS)
 
 
 def _upstream_error(exc: Exception) -> HTTPException:
@@ -84,10 +91,36 @@ def _item_or_404(item_id: str):
     return item
 
 
+def _is_national(market: str) -> bool:
+    return market not in BIX_MARKETS and market in ALL_MARKET_CODES
+
+
 def _check_market(market: str) -> str:
-    if market not in MARKETS and market not in ALL_MARKET_CODES and market != "SANJI":
+    if market not in BIX_MARKETS and market not in ALL_MARKET_CODES and market != LOCAL_MARKET:
         raise HTTPException(status_code=400, detail=f"알 수 없는 시장: {market}")
     return market
+
+
+async def _latest_national_rep(market: str, date: str | None, item_id: str) -> dict:
+    """법인별 비교가 없는 시장(전국·산지공판장): 요약 행에서 해당 품목 대표값을 뽑는다."""
+    if market == LOCAL_MARKET:
+        date_str = date or local.latest_date()
+        summary = await local.summary(date_str)
+    else:
+        date_str = date or await national.latest_trade_date(market)
+        summary = await national.summary(market, date_str)
+    rep = next((i for i in summary["items"] if i["itemId"] == item_id), None)
+    return {
+        "market": market,
+        "itemId": item_id,
+        "date": date_str,
+        "itemName": rep["itemName"] if rep else ITEM_MAP[item_id].name,
+        "todayAvg": rep["avgPrice"] if rep else 0.0,
+        "todayMax": rep["maxPrice"] if rep else 0.0,
+        "todayLow": rep["lowPrice"] if rep else 0.0,
+        "dayRate": rep["dayRate"] if rep else 0.0,
+        "corporations": [],
+    }
 
 
 @app.get("/health")
@@ -100,7 +133,7 @@ async def meta() -> dict:
     dates = {}
     for market in MARKETS:
         try:
-            dates[market] = await pricing.latest_trade_date(market)
+            dates[market] = await bix.latest_trade_date(market)
         except Exception:
             dates[market] = None
     return {
@@ -133,16 +166,24 @@ async def items() -> dict:
 
 @app.get("/api/v1/markets")
 async def markets() -> dict:
-    """지원 도매시장 목록 (가락/강서 + 전국 공영도매시장)."""
+    """지원 도매시장 목록 (가락·강서 + 전국 공영도매시장 + 산지공판장).
+
+    `hasCorporations`가 true인 시장만 법인별 비교를 제공한다.
+    앱은 이 목록을 그대로 사용해 시장 선택지를 구성한다.
+    """
     result = [
-        {"code": "GARAK", "name": "가락시장", "source": "BIX5"},
-        {"code": "GANGSEO", "name": "강서시장", "source": "BIX5"},
+        {"code": "GARAK", "name": "가락시장", "source": "BIX5", "hasCorporations": True},
+        {"code": "GANGSEO", "name": "강서시장", "source": "BIX5", "hasCorporations": True},
     ]
-    for code, (whsal_cd, name) in ALL_MARKET_CODES.items():
-        if code in ("GARAK", "GANGSEO"):
+    for code, (_whsal_cd, name) in ALL_MARKET_CODES.items():
+        if code in BIX_MARKETS:
             continue
-        result.append({"code": code, "name": name, "source": "aT도매유통정보"})
-    result.append({"code": "SANJI", "name": "산지공판장", "source": "aT산지공판장"})
+        result.append(
+            {"code": code, "name": name, "source": "aT도매유통정보", "hasCorporations": False}
+        )
+    result.append(
+        {"code": LOCAL_MARKET, "name": "산지공판장", "source": "aT산지공판장", "hasCorporations": False}
+    )
     return {"markets": result}
 
 
@@ -151,11 +192,11 @@ async def summary(market: str = Query("GARAK"), date: str | None = Query(None)) 
     _check_market(market)
     date = _date_or_400(date)
     try:
-        if market == "SANJI":
-            return await pricing.local_summary(date)
-        if PricingService.is_national(market):
-            return await pricing.national_summary(market, date)
-        return await pricing.summary(market, date)
+        if market == LOCAL_MARKET:
+            return await local.summary(date)
+        if _is_national(market):
+            return await national.summary(market, date)
+        return await bix.summary(market, date)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
 
@@ -170,18 +211,18 @@ async def prices(
     _check_market(market)
     master = _item_or_404(item)
     try:
-        if market == "SANJI":
-            end = parse(pricing.local_latest_date())
+        if market == LOCAL_MARKET:
+            end = parse(local.latest_date())
             start = end - timedelta(days=days - 1)
-            points = await pricing.local_series(master, fmt(start), fmt(end))
-        elif PricingService.is_national(market):
-            end = parse(await pricing.national_latest_date(market))
+            points = await local.series(master, fmt(start), fmt(end))
+        elif _is_national(market):
+            end = parse(await national.latest_trade_date(market))
             start = end - timedelta(days=days - 1)
-            points = await pricing.national_series(market, master, fmt(start), fmt(end))
+            points = await national.series(market, master, fmt(start), fmt(end))
         else:
-            end = parse(await pricing.latest_trade_date(market))
+            end = parse(await bix.latest_trade_date(market))
             start = end - timedelta(days=days - 1)
-            points = await pricing.series(market, master, fmt(start), fmt(end), grade_cd=grade)
+            points = await bix.series(market, master, fmt(start), fmt(end), grade_cd=grade)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
     return {
@@ -209,12 +250,12 @@ async def prices_range(
     if end_date < start_date or (end_date - start_date).days > 92:
         raise HTTPException(status_code=400, detail="조회 기간은 최대 92일입니다")
     try:
-        if market == "SANJI":
-            points = await pricing.local_series(master, start, end)
-        elif PricingService.is_national(market):
-            points = await pricing.national_series(market, master, start, end)
+        if market == LOCAL_MARKET:
+            points = await local.series(master, start, end)
+        elif _is_national(market):
+            points = await national.series(market, master, start, end)
         else:
-            points = await pricing.series(market, master, start, end, grade_cd=grade)
+            points = await bix.series(market, master, start, end, grade_cd=grade)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
     return {"market": market, "itemId": item, "gradeCode": grade, "points": points}
@@ -230,15 +271,19 @@ async def grades(
     master = _item_or_404(item)
     date = _date_or_400(date)
     try:
-        if market == "SANJI":
-            date_str = date or pricing.local_latest_date()
-            return {"market": market, "itemId": item, "date": date_str, "grades": []}
-        if PricingService.is_national(market):
+        if market == LOCAL_MARKET:
+            return {
+                "market": market,
+                "itemId": item,
+                "date": date or local.latest_date(),
+                "grades": [],
+            }
+        if _is_national(market):
             # 전국 시장은 등급별 집계가 없음
-            date_str = date or await pricing.national_latest_date(market)
+            date_str = date or await national.latest_trade_date(market)
             return {"market": market, "itemId": item, "date": date_str, "grades": []}
-        date_str = date or await pricing.latest_trade_date(market)
-        rows = await pricing.grades(market, master, date_str)
+        date_str = date or await bix.latest_trade_date(market)
+        rows = await bix.grades(market, master, date_str)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
     return {"market": market, "itemId": item, "date": date_str, "grades": rows}
@@ -254,38 +299,10 @@ async def corps(
     master = _item_or_404(item)
     date = _date_or_400(date)
     try:
-        if market == "SANJI":
-            date_str = date or pricing.local_latest_date()
-            summary = await pricing.local_summary(date_str)
-            rep = next((i for i in summary["items"] if i["itemId"] == item), None)
-            return {
-                "market": market,
-                "itemId": item,
-                "date": date_str,
-                "itemName": master.name,
-                "todayAvg": rep["avgPrice"] if rep else 0.0,
-                "todayMax": rep["maxPrice"] if rep else 0.0,
-                "todayLow": rep["lowPrice"] if rep else 0.0,
-                "dayRate": rep["dayRate"] if rep else 0.0,
-                "corporations": [],
-            }
-        if PricingService.is_national(market):
-            date_str = date or await pricing.national_latest_date(market)
-            summary = await pricing.national_summary(market, date_str)
-            rep = next((i for i in summary["items"] if i["itemId"] == item), None)
-            return {
-                "market": market,
-                "itemId": item,
-                "date": date_str,
-                "itemName": master.name,
-                "todayAvg": rep["avgPrice"] if rep else 0.0,
-                "todayMax": rep["maxPrice"] if rep else 0.0,
-                "todayLow": rep["lowPrice"] if rep else 0.0,
-                "dayRate": rep["dayRate"] if rep else 0.0,
-                "corporations": [],
-            }
-        date_str = date or await pricing.latest_trade_date(market)
-        return await pricing.corporations(market, master, date_str)
+        if market == LOCAL_MARKET or _is_national(market):
+            return await _latest_national_rep(market, date, item)
+        date_str = date or await bix.latest_trade_date(market)
+        return await bix.corporations(market, master, date_str)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
 
@@ -296,19 +313,18 @@ async def auctions(
     item: str = Query(...),
     date: str | None = Query(None),
 ) -> dict:
-    """일자별 개별 낙찰 내역 (행 단위 경락가, 한국청과 수집)."""
+    """일자별 개별 낙찰 내역 (행 단위 경락가)."""
     _check_market(market)
     master = _item_or_404(item)
     date = _date_or_400(date)
     try:
-        if market == "SANJI":
-            date_str = date or pricing.local_latest_date()
-            return await pricing.local_auctions(master, date_str)
-        if PricingService.is_national(market):
-            date_str = date or await pricing.national_latest_date(market)
-            return await pricing.national_auctions(market, master, date_str)
-        date_str = date or await pricing.latest_trade_date(market)
-        return await pricing.auctions(market, master, date_str)
+        if market == LOCAL_MARKET:
+            return await local.auctions(master, date or local.latest_date())
+        if _is_national(market):
+            date_str = date or await national.latest_trade_date(market)
+            return await national.auctions(market, master, date_str)
+        date_str = date or await bix.latest_trade_date(market)
+        return await bix.auctions(market, master, date_str)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
 
@@ -326,6 +342,11 @@ async def sources() -> dict:
                 "name": "한국청과",
                 "url": "https://www.hkck.co.kr",
                 "description": "당일시세현황·실시간경매내역 공개",
+            },
+            {
+                "name": "aT 도매시장 통합홈페이지",
+                "url": "https://at.agromarket.kr",
+                "description": "전국 공영도매시장 실시간 경매현황, 산지공판장 거래내역",
             },
         ],
         "corporations": [

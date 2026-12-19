@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 BASE = "https://at.agromarket.kr"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
+SITE_PAGE_SIZE = 50  # sanRealtime.do가 실제로 반환하는 페이지당 최대 행 수 (실측)
 
 # 전국 공영도매시장 코드 (at.agromarket.kr /common/select/whsalCd.json 실측)
 NATIONAL_MARKETS: dict[str, tuple[str, str]] = {
@@ -134,16 +135,20 @@ class AgroMarketClient:
         self,
         whsal_cd: str,
         date_yyyymmdd: str,
-        max_pages: int = 5,
-        page_size: int = 100,
+        max_pages: int = 20,
+        page_size: int = 50,
         large_cd: str = "",
         mid_cd: str = "",
     ) -> list[dict]:
         """특정 시장·일자의 실시간 경매 행들을 페이지네이션으로 수집한다.
 
+        사이트는 pageSize 요청과 무관하게 페이지당 최대 50행만 반환하므로,
+        실제 페이지 크기(50) 기준으로 다음 페이지를 이어서 받는다.
+        (100으로 요청하면 1페이지 50행에서 멈춰 데이터가 잘린다)
         large_cd/mid_cd로 부류/품목을 필터링할 수 있다 (품목별 조회용).
         """
         http = await self._http()
+        effective_size = max(1, min(page_size, SITE_PAGE_SIZE))
         all_rows: list[dict] = []
         for page in range(1, max_pages + 1):
             params = {
@@ -154,7 +159,7 @@ class AgroMarketClient:
                 "midCd": mid_cd,
                 "smallCd": "",
                 "pageNo": str(page),
-                "pageSize": str(page_size),
+                "pageSize": str(effective_size),
             }
             resp = await http.get(f"{BASE}/domeinfo/sanRealtime.do", params=params)
             resp.raise_for_status()
@@ -162,7 +167,7 @@ class AgroMarketClient:
             if not rows:
                 break
             all_rows.extend(rows)
-            if len(rows) < page_size:
+            if len(rows) < effective_size:
                 break
         return all_rows
 

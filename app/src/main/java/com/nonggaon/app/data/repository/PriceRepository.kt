@@ -1,5 +1,7 @@
 package com.nonggaon.app.data.repository
 
+import com.google.gson.Gson
+import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.local.PricePointDao
 import com.nonggaon.app.data.local.toDomain
 import com.nonggaon.app.data.local.toEntity
@@ -33,7 +35,41 @@ fun yyyymmdd(date: LocalDate): String = date.format(DATE_FMT)
 class PriceRepository(
     private val api: NongGaonApi,
     private val dao: PricePointDao,
+    private val prefs: AppPreferences,
 ) {
+    private val gson = Gson()
+
+    /** 캐시된 시장 목록 (없으면 가락·강서 기본값). 서버 `/api/v1/markets`가 정본이다. */
+    fun cachedMarkets(): List<Market> {
+        val json = prefs.marketsJson
+        if (json.isNotBlank()) {
+            runCatching {
+                val arr = gson.fromJson(json, Array<Market>::class.java)
+                if (!arr.isNullOrEmpty()) return arr.toList()
+            }
+        }
+        return Market.FALLBACK
+    }
+
+    fun cachedMarket(code: String): Market = Market.fromCode(code, cachedMarkets())
+
+    /** 서버에서 시장 목록을 받아 캐시한다. 실패 시 캐시/기본값을 그대로 사용한다. */
+    suspend fun markets(): List<Market> {
+        return try {
+            val fetched = api.markets().markets
+                .filter { it.code.isNotBlank() && it.name.isNotBlank() }
+                .map { Market(it.code, it.name, it.hasCorporations) }
+                .distinctBy { it.code }
+            if (fetched.isNotEmpty()) {
+                prefs.marketsJson = gson.toJson(fetched)
+                fetched
+            } else {
+                cachedMarkets()
+            }
+        } catch (e: Exception) {
+            cachedMarkets()
+        }
+    }
 
     /**
      * 시장 요약 조회 (스파크라인 제외 — 화면은 요약만으로 즉시 갱신하고,

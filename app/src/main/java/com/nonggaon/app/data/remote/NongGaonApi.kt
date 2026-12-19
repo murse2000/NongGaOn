@@ -5,6 +5,7 @@ import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.model.AuctionsResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
+import com.nonggaon.app.data.model.MarketsResponse
 import com.nonggaon.app.data.model.PricesResponse
 import com.nonggaon.app.data.model.ServerMeta
 import com.nonggaon.app.data.model.SourcesResponse
@@ -59,6 +60,9 @@ class NongGaonApi(
     }
 
     suspend fun sources(): SourcesResponse = get("api/v1/sources", SourcesResponse::class.java)
+
+    /** 지원 도매시장 목록 (서버가 정본) */
+    suspend fun markets(): MarketsResponse = get("api/v1/markets", MarketsResponse::class.java)
 
     /** 서버 경유 최신 릴리즈 (GitHub 프록시). 응답 원본 JSON 문자열 반환 */
     suspend fun appLatestRaw(): String = getRaw("api/app/latest")

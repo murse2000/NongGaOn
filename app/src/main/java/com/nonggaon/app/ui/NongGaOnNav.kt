@@ -145,7 +145,7 @@ fun NongGaOnNav(
             ) { entry ->
                 val marketCode = entry.arguments?.getString("market") ?: Market.GARAK.code
                 val itemId = entry.arguments?.getString("itemId") ?: "carrot"
-                val market = Market.fromCode(marketCode)
+                val market = container.repository.cachedMarket(marketCode)
                 val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<DetailViewModel> {
                     DetailViewModel(container.repository, market, itemId)
                 }

@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class CompareUiState(
+    /** 법인별 비교를 제공하는 시장만 (가락·강서) */
+    val markets: List<Market> = Market.FALLBACK,
     val market: Market = Market.GARAK,
     val selectedItem: ItemMaster = DEFAULT_ITEMS.first(),
     val loading: Boolean = true,
@@ -24,7 +26,9 @@ data class CompareUiState(
 
 class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
 
-    private val _state = MutableStateFlow(CompareUiState())
+    private val _state = MutableStateFlow(
+        CompareUiState(markets = corporationMarkets(repository.cachedMarkets())),
+    )
     val state: StateFlow<CompareUiState> = _state.asStateFlow()
 
     /** 진행 중인 로드 작업. 시장/품목을 빠르게 바꿔도 마지막 선택만 반영되도록 취소한다. */
@@ -32,10 +36,24 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
 
     init {
         load()
+        loadMarkets()
+    }
+
+    private fun corporationMarkets(all: List<Market>): List<Market> =
+        all.filter { it.hasCorporations }.ifEmpty { Market.FALLBACK }
+
+    private fun loadMarkets() {
+        viewModelScope.launch {
+            val markets = corporationMarkets(repository.markets())
+            val current = _state.value
+            val selected = markets.firstOrNull { it.code == current.market.code }
+                ?: markets.firstOrNull() ?: Market.GARAK
+            _state.value = current.copy(markets = markets, market = selected)
+        }
     }
 
     fun selectMarket(market: Market) {
-        if (market == _state.value.market) return
+        if (market.code == _state.value.market.code) return
         _state.value = _state.value.copy(market = market)
         load()
     }

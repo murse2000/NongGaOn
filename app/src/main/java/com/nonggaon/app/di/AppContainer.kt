@@ -24,7 +24,7 @@ class AppContainer(context: Context) {
         "nonggaon_prices.db",
     ).fallbackToDestructiveMigration().build()
 
-    val repository: PriceRepository = PriceRepository(api, database.pricePointDao())
+    val repository: PriceRepository = PriceRepository(api, database.pricePointDao(), preferences)
 
     val updater: AppUpdater = AppUpdater(appContext, preferences, api)
 

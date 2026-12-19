@@ -1,21 +1,22 @@
-"""시세 집계·품목 매칭·TTL 정책 단위 테스트."""
+"""공통 집계·매칭·TTL·파싱 단위 테스트."""
 
 import unittest
 from datetime import timedelta
 
 from app.agromarket_client import parse_realtime_table
-from app.items import ITEM_MAP
-from app.pricing import (
+from app.common import (
     ALL_GRADE_CODE,
     FINAL_TTL_SECONDS,
     GRADE_WEIGHTS,
     PAST_TTL_SECONDS,
-    PricingService,
+    aggregate_item,
     fmt,
     matches_item,
     today_kst,
+    ttl_for,
     weighted_average_points,
 )
+from app.items import ITEM_MAP
 
 
 def _point(date: str, unit: str, grade: str, avg: float, max_p: float, low_p: float) -> dict:
@@ -90,7 +91,6 @@ class WeightedAverageTest(unittest.TestCase):
             _point("20261211", "10kg", "2", 20000.0, 20000.0, 20000.0),
         ]
         merged = weighted_average_points(points)
-        # 0.35 : 0.40 비율을 정규화 → (0.35*30000 + 0.4*20000) / 0.75
         expected = (0.35 * 30000 + 0.40 * 20000) / 0.75
         self.assertAlmostEqual(merged[0]["avgPrice"], round(expected, 1))
 
@@ -104,21 +104,19 @@ class WeightedAverageTest(unittest.TestCase):
 
 
 class AggregateItemTest(unittest.TestCase):
-    def setUp(self):
-        # 집계는 순수 계산이므로 클라이언트 없이 인스턴스 생성
-        self.service = PricingService(None, None)
-
     def test_weighted_by_quantity_and_excludes_other_items(self):
         rows = [
             {"itemName": "고구마", "breedName": "고구마", "spec": "10kg 상자", "quantity": 10, "price": 30000},
             {"itemName": "고구마", "breedName": "고구마", "spec": "10kg 상자", "quantity": 30, "price": 10000},
             {"itemName": "고구마순", "breedName": "고구마순", "spec": "10kg 상자", "quantity": 99, "price": 5000},
         ]
-        points = self.service._aggregate_item(rows, ITEM_MAP["sweet_potato"], "TEST", "20261211")
+        points = aggregate_item(rows, ITEM_MAP["sweet_potato"], "TEST", "20261211", "src")
         self.assertEqual(len(points), 1)
         self.assertAlmostEqual(points[0]["avgPrice"], (10 * 30000 + 30 * 10000) / 40)
         self.assertEqual(points[0]["maxPrice"], 30000.0)
         self.assertEqual(points[0]["lowPrice"], 10000.0)
+        self.assertEqual(points[0]["source"], "src")
+        self.assertEqual(points[0]["unitQty"], 10.0)
 
     def test_non_positive_quantity_is_excluded(self):
         rows = [
@@ -126,23 +124,19 @@ class AggregateItemTest(unittest.TestCase):
             {"itemName": "당근", "breedName": "당근", "spec": "20kg 상자", "quantity": 0, "price": 88888},
             {"itemName": "당근", "breedName": "당근", "spec": "20kg 상자", "quantity": 5, "price": 15000},
         ]
-        points = self.service._aggregate_item(rows, ITEM_MAP["carrot"], "TEST", "20261211")
+        points = aggregate_item(rows, ITEM_MAP["carrot"], "TEST", "20261211", "src")
         self.assertEqual(points[0]["avgPrice"], 15000.0)
 
 
 class TtlPolicyTest(unittest.TestCase):
-    def setUp(self):
-        self.service = PricingService(None, None)
-
     def test_past_date_is_cached_permanently(self):
         today = fmt(today_kst())
         yesterday = fmt(today_kst() - timedelta(days=1))
-        self.assertEqual(self.service._ttl_for(yesterday, today), PAST_TTL_SECONDS)
+        self.assertEqual(ttl_for(yesterday, today), PAST_TTL_SECONDS)
 
     def test_latest_date_not_today_gets_final_ttl(self):
-        today = fmt(today_kst())
         latest = fmt(today_kst() - timedelta(days=1))
-        self.assertEqual(self.service._ttl_for(latest, latest), FINAL_TTL_SECONDS)
+        self.assertEqual(ttl_for(latest, latest), FINAL_TTL_SECONDS)
 
 
 class ParseRealtimeTableTest(unittest.TestCase):

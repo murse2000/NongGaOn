@@ -1,6 +1,5 @@
 package com.nonggaon.app.ui.home
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -81,6 +80,7 @@ fun HomeScreen(
         )
 
         MarketSegmentedControl(
+            markets = state.markets,
             selected = state.market,
             onSelect = viewModel::selectMarket,
         )
@@ -221,25 +221,28 @@ private fun DateSelectionRow(
 
 @Composable
 private fun MarketSegmentedControl(
+    markets: List<Market>,
     selected: Market,
     onSelect: (Market) -> Unit,
 ) {
-    // 전국 공영도매시장 가로 스크롤 선택 행
+    // 시장 선택 칩 (서버 시장 목록 기준, 가로 스크롤)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
             .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Market.entries.forEach { market ->
+        markets.forEach { market ->
             androidx.compose.material3.FilterChip(
-                selected = market == selected,
+                selected = market.code == selected.code,
                 onClick = { onSelect(market) },
                 label = {
                     Text(
                         text = market.displayName,
                         style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 },
             )

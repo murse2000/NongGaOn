@@ -46,6 +46,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_LAST_GOOD_URL, "") ?: ""
         set(value) = prefs.edit { putString(KEY_LAST_GOOD_URL, value.trimEnd('/')) }
 
+    /** 서버에서 받은 시장 목록 JSON 캐시 (오프라인·첫 실행 폴백용) */
+    var marketsJson: String
+        get() = prefs.getString(KEY_MARKETS_JSON, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_MARKETS_JSON, value) }
+
     /** 사용자가 본 릴리즈 태그 (다시 묻지 않기) */
     var dismissedReleaseTag: String
         get() = prefs.getString(KEY_DISMISSED_TAG, "") ?: ""
@@ -59,6 +64,7 @@ class AppPreferences(context: Context) {
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
         private const val KEY_DISMISSED_TAG = "dismissed_release_tag"
         private const val KEY_LAST_GOOD_URL = "last_good_server_url"
+        private const val KEY_MARKETS_JSON = "markets_json"
 
         /** 글자 크기 단계별 배율 */
         fun fontScaleFor(level: Int): Float = when (level) {

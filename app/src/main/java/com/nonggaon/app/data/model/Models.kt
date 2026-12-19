@@ -1,45 +1,38 @@
 package com.nonggaon.app.data.model
 
-/** 도매시장 구분 (가락/강서는 BIX5, 나머지는 aT 도매유통정보 실시간 경매) */
-enum class Market(val code: String, val displayName: String) {
-    GARAK("GARAK", "가락시장"),
-    GANGSEO("GANGSEO", "강서시장"),
-    SUWON("SUWON", "수원"),
-    ANYANG("ANYANG", "안양"),
-    ANSAN("ANSAN", "안산"),
-    GURI("GURI", "구리"),
-    INCHEON_NAMCHON("INCHEON_NAMCHON", "인천남촌"),
-    INCHEON_SAMSAN("INCHEON_SAMSAN", "인천삼산"),
-    SUNCHEON("SUNCHEON", "순천"),
-    GWANGJU_GAKHWA("GWANGJU_GAKHWA", "광주각화"),
-    GWANGJU_SEOBU("GWANGJU_SEOBU", "광주서부"),
-    JEONGEUP("JEONGEUP", "정읍"),
-    IKSAN("IKSAN", "익산"),
-    JEONJU("JEONJU", "전주"),
-    DAEJEON_OJEONG("DAEJEON_OJEONG", "대전오정"),
-    DAEJEON_NOEUN("DAEJEON_NOEUN", "대전노은"),
-    CHEONGJU("CHEONGJU", "청주"),
-    CHEONAN("CHEONAN", "천안"),
-    CHUNGJU("CHUNGJU", "충주"),
-    ANDONG("ANDONG", "안동"),
-    GUMI("GUMI", "구미"),
-    DAEGU_BUKBU("DAEGU_BUKBU", "대구북부"),
-    JINJU("JINJU", "진주"),
-    CHANGWON_PALYONG("CHANGWON_PALYONG", "창원팔용"),
-    CHANGWON_NAESEO("CHANGWON_NAESEO", "창원내서"),
-    BUSAN_EOMGUNG("BUSAN_EOMGUNG", "부산엄궁"),
-    BUSAN_BANYEO("BUSAN_BANYEO", "부산반여"),
-    ULSAN("ULSAN", "울산"),
-    POHANG("POHANG", "포항"),
-    WONJU("WONJU", "원주"),
-    CHUNCHEON("CHUNCHEON", "춘천"),
-    GANGNEUNG("GANGNEUNG", "강릉"),
-    SANJI("SANJI", "산지공판장");
-
+/**
+ * 도매시장 정보. 서버 `/api/v1/markets`가 정본이며 앱은 서버 응답을 캐시해 사용한다.
+ * (앱에 전체 시장 목록을 하드코딩하지 않고, 네트워크/캐시가 없을 때만 가락·강서로 폴백)
+ */
+data class Market(
+    val code: String,
+    val displayName: String,
+    /** 도매법인(청과)별 낙찰가 비교를 제공하는 시장인지 (가락·강서) */
+    val hasCorporations: Boolean = false,
+) {
     companion object {
-        fun fromCode(code: String): Market = entries.firstOrNull { it.code == code } ?: GARAK
+        val GARAK = Market("GARAK", "가락시장", hasCorporations = true)
+        val GANGSEO = Market("GANGSEO", "강서시장", hasCorporations = true)
+        val FALLBACK = listOf(GARAK, GANGSEO)
+
+        fun fromCode(code: String, markets: List<Market> = emptyList()): Market =
+            markets.firstOrNull { it.code == code }
+                ?: FALLBACK.firstOrNull { it.code == code }
+                ?: Market(code, code)
     }
 }
+
+/** 서버 `/api/v1/markets` 응답 항목 */
+data class MarketDto(
+    val code: String = "",
+    val name: String = "",
+    val source: String = "",
+    val hasCorporations: Boolean = false,
+)
+
+data class MarketsResponse(
+    val markets: List<MarketDto> = emptyList(),
+)
 
 /** 앱에서 다루는 6개 품목 마스터 (서버 items 응답이 없을 때의 정적 기본값) */
 data class ItemMaster(
