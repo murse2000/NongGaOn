@@ -252,12 +252,12 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "실행 시 새 버전 확인",
+                            text = "앱 열 때 새 버전 확인",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "GitHub 릴리즈와 비교해 새 버전이 있으면 알려드립니다",
+                            text = "앱을 열거나 다시 돌아올 때마다 확인해 새 버전이 있으면 바로 알려드립니다",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

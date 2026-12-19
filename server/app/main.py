@@ -27,6 +27,7 @@ from .items import CORPORATIONS, ITEMS, ITEM_MAP, MARKETS
 from .local_service import MARKET as LOCAL_MARKET
 from .local_service import LocalService
 from .national_service import NationalService
+from .release_proxy import build_release_summary
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # httpx는 INFO 레벨에서 요청 URL(쿼리스트링 포함)을 로깅한다.
@@ -361,46 +362,65 @@ async def sources() -> dict:
     }
 
 
+RELEASE_CACHE_KEY = "github_latest_release|v2"
+RELEASE_META_TTL_SECONDS = 30 * 24 * 3600  # ETag 재검증용 보관 (응답은 매 요청 최신 여부 확인)
+_release_lock = asyncio.Lock()
+
+
 @app.get("/api/app/latest")
 async def app_latest() -> dict:
-    """GitHub 최신 릴리즈 프록시 (앱 자동 업데이트용)."""
-    cache_key = "github_latest_release"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached  # type: ignore[return-value]
+    """GitHub 최신 릴리즈 프록시 (앱 자동 업데이트용).
+
+    매 요청마다 ETag 조건부 요청(If-None-Match)으로 GitHub에 최신 여부를 확인한다.
+    - 변경 없음(304): 캐시된 결과를 즉시 반환 (조건부 요청은 GitHub 호출 한도에 미산입)
+    - 새 릴리즈(200): 즉시 갱신해 반환 → 새 버전 릴리즈가 캐시 지연 없이 앱에 노출
+    - GitHub 장애: 캐시된 결과로 폴백 (캐시도 없으면 502)
+    """
+    cached_entry = cache.get(RELEASE_CACHE_KEY)
+    cached_result: dict | None = None
+    cached_etag: str | None = None
+    if isinstance(cached_entry, dict) and "result" in cached_entry:
+        cached_result = cached_entry.get("result")
+        cached_etag = cached_entry.get("etag")
+
     url = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as http:
-            resp = await http.get(
-                url,
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "nonggaon-sise-api"},
-            )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "nonggaon-sise-api",
+    }
+    if cached_etag:
+        headers["If-None-Match"] = cached_etag
+
+    async with _release_lock:
+        # 락 대기 중 다른 요청이 갱신했을 수 있어 캐시를 다시 읽는다
+        cached_entry = cache.get(RELEASE_CACHE_KEY)
+        if isinstance(cached_entry, dict) and "result" in cached_entry:
+            cached_result = cached_entry.get("result")
+            cached_etag = cached_entry.get("etag")
+            headers["If-None-Match"] = cached_etag
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as http:
+                resp = await http.get(url, headers=headers)
+            if resp.status_code == 304 and cached_result is not None:
+                return cached_result
             resp.raise_for_status()
             release = resp.json()
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"릴리즈 조회 실패: {exc}") from exc
-    apk = next(
-        (a for a in (release.get("assets") or []) if str(a.get("name", "")).endswith(".apk")),
-        None,
-    )
-    result = {
-        "tagName": release.get("tag_name"),
-        "name": release.get("name"),
-        "body": release.get("body") or "",
-        "publishedAt": release.get("published_at"),
-        "htmlUrl": release.get("html_url"),
-        "apk": (
-            {
-                "name": apk.get("name"),
-                "url": apk.get("browser_download_url"),
-                "size": apk.get("size"),
-            }
-            if apk
-            else None
-        ),
-    }
-    cache.set(cache_key, result, 3600)
-    return result
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("GitHub 릴리즈 조회 실패: %s", exc)
+            if cached_result is not None:
+                return cached_result
+            raise HTTPException(
+                status_code=502, detail="릴리즈 정보를 조회하지 못했습니다."
+            ) from exc
+
+        result = build_release_summary(release)
+        cache.set(
+            RELEASE_CACHE_KEY,
+            {"etag": resp.headers.get("etag"), "result": result},
+            RELEASE_META_TTL_SECONDS,
+        )
+        return result
 
 
 @app.middleware("http")

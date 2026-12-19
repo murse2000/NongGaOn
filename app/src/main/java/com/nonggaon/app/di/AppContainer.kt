@@ -28,5 +28,5 @@ class AppContainer(context: Context) {
 
     val updater: AppUpdater = AppUpdater(appContext, preferences, api)
 
-    val updateCoordinator: UpdateCoordinator = UpdateCoordinator(appContext, updater)
+    val updateCoordinator: UpdateCoordinator = UpdateCoordinator(updater, preferences)
 }

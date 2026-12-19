@@ -1,6 +1,6 @@
 package com.nonggaon.app.update
 
-import android.content.Context
+import com.nonggaon.app.data.local.AppPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,17 +25,42 @@ sealed interface UpdateUiState {
  * 앱 시작 시 1회 확인(자동 체크 설정 시)하고, 다운로드를 진행한다.
  */
 class UpdateCoordinator(
-    private val context: Context,
     private val updater: AppUpdater,
+    private val prefs: AppPreferences,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
+    /** 마지막 전경(앱 실행·복귀) 확인 시각 — 잦은 복귀에서 중복 확인을 막는 최소 간격 */
+    private var lastForegroundCheckAt = 0L
+
+    /**
+     * 앱이 화면에 나올 때(실행·복귀) 호출된다.
+     * 자동 확인이 켜져 있으면 새 버전을 확인해 있으면 즉시 다이얼로그로 안내한다.
+     */
+    fun checkOnForeground() {
+        if (!prefs.autoUpdateCheck) return
+        val now = System.currentTimeMillis()
+        if (now - lastForegroundCheckAt < FOREGROUND_CHECK_INTERVAL_MS) return
+        lastForegroundCheckAt = now
+        when (_state.value) {
+            // 확인 중·다이얼로그 표시 중·다운로드 중에는 상태를 건드리지 않는다
+            UpdateUiState.Idle, is UpdateUiState.UpToDate, is UpdateUiState.Failed ->
+                runCheck(manual = false)
+            else -> Unit
+        }
+    }
+
     fun checkNow(manual: Boolean = false) {
         // 확인 중이거나 다운로드 중이면 중복 확인으로 상태를 덮지 않는다
         if (_state.value is UpdateUiState.Checking || _state.value is UpdateUiState.Downloading) return
+        if (manual) lastForegroundCheckAt = System.currentTimeMillis()
+        runCheck(manual)
+    }
+
+    private fun runCheck(manual: Boolean) {
         _state.value = UpdateUiState.Checking
         scope.launch {
             when (val result = updater.checkForUpdate()) {
@@ -80,4 +105,9 @@ class UpdateCoordinator(
     }
 
     fun canInstall(): Boolean = updater.canInstallPackages()
+
+    companion object {
+        /** 앱 전경 복귀 시 자동 확인 최소 간격 (1분) */
+        const val FOREGROUND_CHECK_INTERVAL_MS = 60_000L
+    }
 }

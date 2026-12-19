@@ -6,13 +6,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.ui.NongGaOnNav
 import com.nonggaon.app.ui.theme.NongGaOnTheme
+import com.nonggaon.app.update.UpdateCoordinator
 import com.nonggaon.app.update.UpdateDialogHost
 
 class MainActivity : ComponentActivity() {
@@ -29,13 +33,8 @@ class MainActivity : ComponentActivity() {
             val fontLevel by prefs.fontScaleLevelFlow.collectAsState()
             val fontScale = AppPreferences.fontScaleFor(fontLevel)
 
-            // 앱 시작 시 자동 업데이트 확인 (6시간 간격)
-            LaunchedEffect(Unit) {
-                val now = System.currentTimeMillis()
-                if (prefs.autoUpdateCheck && now - prefs.lastUpdateCheckAt > 6 * 60 * 60 * 1000L) {
-                    container.updateCoordinator.checkNow(manual = false)
-                }
-            }
+            // 앱이 화면에 나올 때마다(실행·복귀) 새 버전을 확인해 바로 안내한다
+            ForegroundUpdateCheck(container.updateCoordinator)
 
             NongGaOnTheme(fontScale = fontScale) {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -48,4 +47,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** 콜드 스타트(구성 직후)와 ON_RESUME(백그라운드 복귀) 모두에서 업데이트를 확인한다. */
+@Composable
+private fun ForegroundUpdateCheck(coordinator: UpdateCoordinator) {
+    LaunchedEffect(Unit) { coordinator.checkOnForeground() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { coordinator.checkOnForeground() }
 }
