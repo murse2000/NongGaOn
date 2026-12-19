@@ -17,6 +17,16 @@ private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd"
 fun formatPrice(value: Double): String =
     if (value <= 0.0) "-" else PRICE_FORMAT.format(value.toLong())
 
+/** 거래량 등 수량 표기 (정수면 정수, 소수면 소수 1자리) */
+fun formatQuantity(value: Double): String {
+    if (value <= 0.0) return "0"
+    return if (value == value.toLong().toDouble()) {
+        PRICE_FORMAT.format(value.toLong())
+    } else {
+        String.format(Locale.KOREA, "%.1f", value)
+    }
+}
+
 fun formatSignedGap(value: Double): String {
     if (value == 0.0) return "보합"
     val sign = if (value > 0) "+" else "-"

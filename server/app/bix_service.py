@@ -12,6 +12,7 @@ from .common import (
     ALL_GRADE_CODE,
     EMPTY_TTL_SECONDS,
     FRESH_TTL_SECONDS,
+    aggregate_auction_grades,
     fmt,
     hint_kg,
     normalize_point,
@@ -23,7 +24,16 @@ from .common import (
     weighted_average_points,
 )
 from .garak_client import GarakBixClient, GarakBixError
-from .items import CORP_BIX_ID, ITEMS, ITEM_MAP, MARKETS, ItemMaster
+from .items import (
+    AUCTION_MARKET_DIV,
+    AUCTION_RESULT_BIX_ID,
+    AUCTION_RESULT_DATASOURCE_ID,
+    CORP_BIX_ID,
+    ITEMS,
+    ITEM_MAP,
+    MARKETS,
+    ItemMaster,
+)
 
 if TYPE_CHECKING:
     from .hkck_client import HkckClient
@@ -31,6 +41,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CORP_COLUMNS = ["서울청과", "농협", "중앙청과", "동화", "한국청과", "대아청과"]
+# 강서시장 법인별가격 대시보드는 가락 컬럼명을 재사용하므로(서울청과=서부청과,
+# 농협=농협강서공판장, 중앙청과=강서청과) 시장별 실제 법인명으로 바꿔 표시한다.
+CORP_DISPLAY_NAMES: dict[str, dict[str, str]] = {
+    "GARAK": {name: name for name in CORP_COLUMNS},
+    "GANGSEO": {
+        "서울청과": "서부청과",
+        "농협": "농협강서공판장",
+        "중앙청과": "강서청과",
+    },
+}
+# 경매결과 등급별 집계 시 법인 정렬 순서
+AUCTION_CORP_ORDER: dict[str, list[str]] = {
+    "GARAK": CORP_COLUMNS,
+    "GANGSEO": ["서부청과", "농협강서공판장", "강서청과"],
+}
+# 날짜 미지정 조회 시 직전 거래일 탐색 범위(주말·연휴·품목 미거래 대응)
+CORP_FALLBACK_DAYS = 7
 
 
 class BixService:
@@ -306,22 +333,11 @@ class BixService:
         self._cache.set(cache_key, result, ttl_for(date_str, latest))
         return result
 
-    async def corporations(
-        self,
-        market: str,
-        item: ItemMaster,
-        date_str: str,
-    ) -> dict:
-        """법인별가격: 전체 행에서 품목코드로 필터링해 법인별 평균/최고/최저가 정규화."""
-        market_code = MARKETS[market]
-        cache_key = f"corp|{market}|{item.item_id}|{date_str}"
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            return cached  # type: ignore[return-value]
-        rows = await self._client.query(
+    async def _corp_board_rows(self, market: str, date_str: str) -> list[dict]:
+        return await self._client.query(
             CORP_BIX_ID,
             {
-                "mrktDiv": market_code,
+                "mrktDiv": MARKETS[market],
                 "startDate": date_str,
                 "stdDate": date_str,
                 "endDate": date_str,
@@ -333,7 +349,12 @@ class BixService:
                 "unitQty": "",
             },
         )
-        # 품목코드 일치 행만, 대표 단위(힌트 kg) 품목명 그룹 선택
+
+    @staticmethod
+    def _select_corp_rows(
+        rows: list[dict], item: ItemMaster
+    ) -> tuple[str | None, dict[str, dict]]:
+        """품목코드 일치 행 중 대표 단위(힌트 kg 우선) 품목명의 분류별 행을 고른다."""
         matched = [r for r in rows if str(r.get("품목코드", "")) == item.rptv_itm_cd]
         avg_rows = [r for r in matched if r.get("분류") == "평균"]
         hint = hint_kg(item)
@@ -351,33 +372,104 @@ class BixService:
                     break
         if chosen_name is None and avg_rows:
             chosen_name = avg_rows[0].get("품목")
-
+        if chosen_name is None:
+            return None, {}
         by_class = {
             r.get("분류"): r
             for r in matched
             if r.get("품목") == chosen_name and r.get("분류") in ("최고", "최저", "평균")
         }
+        return chosen_name, by_class
+
+    async def corporations(
+        self,
+        market: str,
+        item: ItemMaster,
+        date_str: str,
+        allow_fallback: bool = False,
+    ) -> dict:
+        """법인별가격: 전체 행에서 품목코드로 필터링해 법인별 평균/최고/최저가 정규화.
+
+        추가로 도매시장법인 경매결과(법인·단위·등급별 경락가)를 집계해 등급별
+        법인 가격(`grades`)을 함께 내려준다.
+        - `allow_fallback=True`(날짜 미지정)이면 해당 날짜에 품목 데이터가 없을 때
+          최대 7일 전까지 직전 거래일을 찾는다 (휴장일·일부 품목 미거래 대응).
+        """
+        # fallback/explicit 결과가 섞이지 않도록 캐시 키를 분리한다
+        cache_key = (
+            f"corp|v2|{market}|{item.item_id}|{date_str}|fb{1 if allow_fallback else 0}"
+        )
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+
+        chosen_date = date_str
+        chosen_name: str | None = None
+        by_class: dict[str, dict] = {}
+        max_offset = CORP_FALLBACK_DAYS if allow_fallback else 0
+        start = parse(date_str)
+        for offset in range(max_offset + 1):
+            candidate = fmt(start - timedelta(days=offset))
+            rows = await self._corp_board_rows(market, candidate)
+            chosen_name, by_class = self._select_corp_rows(rows, item)
+            if chosen_name is not None:
+                chosen_date = candidate
+                break
+        if chosen_name is None:
+            chosen_date = date_str
+
         avg_row = by_class.get("평균", {})
+        display_names = CORP_DISPLAY_NAMES.get(market, {name: name for name in CORP_COLUMNS})
+        columns = [col for col in CORP_COLUMNS if col in display_names]
         corporations = []
-        for corp in CORP_COLUMNS:
+        for col in columns:
             corporations.append(
                 {
-                    "corpName": corp,
-                    "avgPrice": parse_price(by_class.get("평균", {}).get(corp)),
-                    "maxPrice": parse_price(by_class.get("최고", {}).get(corp)),
-                    "lowPrice": parse_price(by_class.get("최저", {}).get(corp)),
+                    "corpName": display_names[col],
+                    "avgPrice": parse_price(by_class.get("평균", {}).get(col)),
+                    "maxPrice": parse_price(by_class.get("최고", {}).get(col)),
+                    "lowPrice": parse_price(by_class.get("최저", {}).get(col)),
                 }
             )
+
+        grade_data: dict = {"unitName": "", "grades": []}
+        try:
+            auction_rows = await self._client.query_datasource(
+                AUCTION_RESULT_BIX_ID,
+                AUCTION_RESULT_DATASOURCE_ID,
+                {
+                    "mrktDiv": AUCTION_MARKET_DIV[market],
+                    "corpCd": "",
+                    "orgnNm": "",
+                    "itmNm": item.name,
+                    "selectedDate": chosen_date,
+                },
+            )
+            grade_data = aggregate_auction_grades(
+                auction_rows, item.name, AUCTION_CORP_ORDER.get(market)
+            )
+        except Exception as exc:  # 등급별 조회 실패 시 법인별 평균은 그대로 제공
+            logger.warning(
+                "경매결과 등급 조회 실패(%s/%s %s): %s",
+                market,
+                item.item_id,
+                chosen_date,
+                exc,
+            )
+
         result = {
             "market": market,
             "itemId": item.item_id,
-            "date": date_str,
+            "date": chosen_date,
             "itemName": chosen_name or item.name,
             "todayAvg": parse_price(avg_row.get("금일가격")),
             "todayMax": parse_price(by_class.get("최고", {}).get("금일가격")),
             "todayLow": parse_price(by_class.get("최저", {}).get("금일가격")),
             "dayRate": parse_price(avg_row.get("평균")),
             "corporations": corporations,
+            "grades": grade_data["grades"],
+            "gradeUnit": grade_data["unitName"],
+            "gradeSource": "도매시장법인 경매결과(출하자 부여 등급)",
         }
         latest: str | None = None
         try:

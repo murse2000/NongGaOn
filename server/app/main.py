@@ -121,6 +121,9 @@ async def _latest_national_rep(market: str, date: str | None, item_id: str) -> d
         "todayLow": rep["lowPrice"] if rep else 0.0,
         "dayRate": rep["dayRate"] if rep else 0.0,
         "corporations": [],
+        "grades": [],
+        "gradeUnit": "",
+        "gradeSource": "",
     }
 
 
@@ -303,7 +306,7 @@ async def corps(
         if market == LOCAL_MARKET or _is_national(market):
             return await _latest_national_rep(market, date, item)
         date_str = date or await bix.latest_trade_date(market)
-        return await bix.corporations(market, master, date_str)
+        return await bix.corporations(market, master, date_str, allow_fallback=date is None)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
 

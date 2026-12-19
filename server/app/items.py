@@ -33,10 +33,15 @@ MARKETS = {
     "GANGSEO": "3",   # 강서시장
 }
 
-# BIX5 대시보드 식별자 (가락 유통정보시스템 품종별가격 / 법인별가격)
+# BIX5 대시보드 식별자 (가락 유통정보시스템 품종별가격 / 법인별가격 / 경매결과)
 PRICE_BIX_ID = "423d5275f3c941269c2f2ef5280c6b4e"
 PRICE_DATASOURCE_ID = "45ee3e9bf34f0ab9894c3ae618a3b2e5"
 CORP_BIX_ID = "4a0df2d884b8af00bf113c84a1bc84f3"
+# 경매결과 GRID(법인·품목·단위·등급별 수량/경락가). 대시보드 공유 토큰은 위젯 ID로 받고,
+# 데이터는 시장 선택(mrktDiv)·품목명(itmNm) 필터를 지원하는 통합 데이터소스를 직접 호출한다.
+AUCTION_RESULT_BIX_ID = "478f1d87c0fd0e43bbd1d4ab5f6c2f10"
+AUCTION_RESULT_DATASOURCE_ID = "48fe058a0e6fc8ada20607d76f6b1745"
+AUCTION_MARKET_DIV = {"GARAK": "1", "GANGSEO": "3"}
 
 BIX_BASE = "https://db.garak.co.kr:9443"
 GARAK_BASE = "https://www.garak.co.kr"

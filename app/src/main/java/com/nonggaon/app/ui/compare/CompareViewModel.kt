@@ -19,12 +19,18 @@ data class CompareUiState(
     val markets: List<Market> = Market.FALLBACK,
     val market: Market = Market.GARAK,
     val selectedItem: ItemMaster = DEFAULT_ITEMS.first(),
+    /** 선택한 등급 코드. [GRADE_ALL]이면 기존 전체 평균(법인별가격)을 표시한다 */
+    val selectedGrade: String = CompareViewModel.GRADE_ALL,
     val loading: Boolean = true,
     val corps: CorpsResponse? = null,
     val error: String? = null,
 )
 
 class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
+
+    companion object {
+        const val GRADE_ALL = "ALL"
+    }
 
     private val _state = MutableStateFlow(
         CompareUiState(markets = corporationMarkets(repository.cachedMarkets())),
@@ -64,12 +70,22 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
         load()
     }
 
+    /** 등급 칩 선택. 서버가 모든 등급을 한 번에 내려주므로 재호출 없이 표시만 바꾼다. */
+    fun selectGrade(gradeCode: String) {
+        if (gradeCode == _state.value.selectedGrade) return
+        _state.value = _state.value.copy(selectedGrade = gradeCode)
+    }
+
     fun refresh() = load()
 
     private fun load() {
         val current = _state.value
         loadJob?.cancel()
-        _state.value = current.copy(loading = true, error = null)
+        _state.value = current.copy(
+            loading = true,
+            error = null,
+            selectedGrade = GRADE_ALL,
+        )
         loadJob = viewModelScope.launch {
             try {
                 val result = repository.corps(current.market, current.selectedItem)

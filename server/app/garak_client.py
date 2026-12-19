@@ -81,7 +81,7 @@ class GarakBixClient:
                 return ds_id
         raise GarakBixError(f"datasourceId를 찾지 못함: {bix_id}")
 
-    async def _session(self, bix_id: str) -> tuple[str, str]:
+    async def _token(self, bix_id: str) -> str:
         async with self._lock:
             token = self._share_tokens.get(bix_id)
             fetched_at = self._token_fetched_at.get(bix_id, 0.0)
@@ -90,13 +90,16 @@ class GarakBixClient:
                 token = await self._fetch_share_token(bix_id)
                 self._share_tokens[bix_id] = token
                 self._token_fetched_at[bix_id] = time.time()
-            datasource_id = await self._resolve_datasource(bix_id, token)
-            return token, datasource_id
+            return token
 
-    async def query(self, bix_id: str, params: dict) -> list[dict]:
-        """BIX 대시보드 데이터 서비스 실행 후 dataset 행 목록 반환."""
+    async def _invalidate_token(self, bix_id: str) -> None:
+        async with self._lock:
+            self._share_tokens.pop(bix_id, None)
+            self._token_fetched_at.pop(bix_id, None)
+
+    async def _post_dataset(self, bix_id: str, datasource_id: str, params: dict) -> list[dict]:
         for attempt in range(2):
-            token, datasource_id = await self._session(bix_id)
+            token = await self._token(bix_id)
             client = await self._http()
             resp = await client.post(
                 f"{BIX_BASE}/api/datasources/{datasource_id}",
@@ -108,9 +111,7 @@ class GarakBixClient:
             )
             if resp.status_code == 401 and attempt == 0:
                 # 토큰 만료/교체 시 세션 무효화 후 재시도
-                async with self._lock:
-                    self._share_tokens.pop(bix_id, None)
-                    self._token_fetched_at.pop(bix_id, None)
+                await self._invalidate_token(bix_id)
                 continue
             resp.raise_for_status()
             payload = resp.json()
@@ -119,6 +120,18 @@ class GarakBixClient:
                 raise GarakBixError(f"dataset 없음: {str(payload)[:200]}")
             return dataset
         raise GarakBixError("BIX 세션 재시도 초과")
+
+    async def query(self, bix_id: str, params: dict) -> list[dict]:
+        """BIX 대시보드 데이터 서비스 실행 후 dataset 행 목록 반환."""
+        token = await self._token(bix_id)
+        datasource_id = await self._resolve_datasource(bix_id, token)
+        return await self._post_dataset(bix_id, datasource_id, params)
+
+    async def query_datasource(
+        self, bix_id: str, datasource_id: str, params: dict
+    ) -> list[dict]:
+        """대시보드의 특정 데이터소스를 직접 호출한다 (공유 토큰은 bix_id에서 획득)."""
+        return await self._post_dataset(bix_id, datasource_id, params)
 
     async def price_series(
         self,

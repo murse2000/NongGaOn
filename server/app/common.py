@@ -26,6 +26,41 @@ DAY_START_MINUTE = 7 * 60                  # 07:00 KST
 GRADE_WEIGHTS = {"0": 0.05, "1": 0.35, "2": 0.40, "3": 0.20}
 ALL_GRADE_CODE = "ALL"
 
+# 경매결과(도매시장법인별 경매자료)의 출하자 부여 등급을 앱의 특/상/보통/하 4단계로 묶는다.
+# 등외(9등)·없음·무등급은 가격 비교 대상에서 제외한다.
+AUCTION_GRADE_MAP: dict[str, tuple[str, str]] = {
+    "특(1등)": ("0", "특"),
+    "상(2등)": ("1", "상"),
+    "보통(3등)": ("2", "보통"),
+    "4등": ("3", "하"),
+    "5등": ("3", "하"),
+    "6등": ("3", "하"),
+    "7등": ("3", "하"),
+    "8등": ("3", "하"),
+}
+AUCTION_GRADE_ORDER = ("0", "1", "2", "3")
+AUCTION_GRADE_NAMES = {"0": "특", "1": "상", "2": "보통", "3": "하"}
+# 응답에 표시할 원문 등급 라벨 (하 등급은 4~8등을 묶음)
+AUCTION_GRADE_LABELS = {
+    "0": "특(1등)",
+    "1": "상(2등)",
+    "2": "보통(3등)",
+    "3": "4등 이하",
+}
+
+# 경매결과 법인명 → 화면 표시명. 비교 대상(가락·강서 청과법인)이 아니면 None.
+_CORP_NAME_ALIASES = {
+    "서울청과(주)": "서울청과",
+    "농협공판장(가락)": "농협",
+    "(주)중앙청과": "중앙청과",
+    "동화청과(주)": "동화",
+    "한국청과(주)": "한국청과",
+    "대아청과(주)": "대아청과",
+    "서부청과": "서부청과",
+    "농협강서공판장": "농협강서공판장",
+    "강서청과": "강서청과",
+}
+
 
 def today_kst() -> date:
     return datetime.now(KST).date()
@@ -242,3 +277,114 @@ def aggregate_item(
 def public_points(points: list[dict]) -> list[dict]:
     """내부 키(_totalQty 등)를 제거한 공개용 행 목록."""
     return [{k: v for k, v in p.items() if not k.startswith("_")} for p in points]
+
+
+# -- 경매결과(법인별·등급별) 집계 ------------------------------------------
+
+
+def normalize_corp_name(name: object) -> str | None:
+    """경매결과의 법인명을 화면 표시명으로 정규화한다.
+
+    수산 법인·기타 법인처럼 청과법인 비교 대상이 아니면 None을 반환한다.
+    """
+    text = str(name or "").strip()
+    if not text:
+        return None
+    if text in _CORP_NAME_ALIASES:
+        return _CORP_NAME_ALIASES[text]
+    return text if text in _CORP_NAME_ALIASES.values() else None
+
+
+def auction_grade(raw_grade: object) -> tuple[str, str] | None:
+    """출하자 부여 등급명을 (등급코드, 등급명)으로 변환. 등외·없음·무등급은 None."""
+    return AUCTION_GRADE_MAP.get(str(raw_grade or "").strip())
+
+
+def aggregate_auction_grades(
+    rows: list[dict],
+    item_name: str,
+    corp_order: list[str] | None = None,
+) -> dict:
+    """경매결과 원본 행을 대표 단위 기준 등급별·법인별 수량 가중평균으로 집계한다.
+
+    - 대표품목명(RPTV_ITM_NM)이 품목명과 정확히 일치하는 행만 사용
+    - 출하자 등급을 특·상·보통·하로 묶고 등외·없음·무등급은 제외
+    - 대표 단위: 유효 행의 거래수량(DEAL_QTY) 합이 가장 큰 단위 하나
+    - 등급은 특·상·보통·하 4개를 항상 반환(거래가 없으면 avgPrice=0, corporations=[])
+    """
+    matched: list[tuple[str, str, str, float, float]] = []
+    unit_qty: dict[str, float] = {}
+    for row in rows:
+        if str(row.get("RPTV_ITM_NM", "")).strip() != item_name:
+            continue
+        grade = auction_grade(row.get("GRD_NM"))
+        corp = normalize_corp_name(row.get("CORP_NM"))
+        unit = str(row.get("UNIT_NM", "")).strip()
+        if grade is None or corp is None or not unit:
+            continue
+        qty = parse_price(row.get("DEAL_QTY"))
+        price = parse_price(row.get("GARK_PRCE"))
+        if qty <= 0 or price <= 0:
+            continue
+        matched.append((grade[0], corp, unit, qty, price))
+        unit_qty[unit] = unit_qty.get(unit, 0.0) + qty
+    if not matched:
+        return {"unitName": "", "grades": []}
+
+    unit_name = max(unit_qty, key=unit_qty.get)
+    by_grade_corp: dict[tuple[str, str], list[float]] = {}
+    grade_totals: dict[str, list[float]] = {}
+    seen_corps: list[str] = []
+    for gcode, corp, unit, qty, price in matched:
+        if unit != unit_name:
+            continue
+        if corp not in seen_corps:
+            seen_corps.append(corp)
+        acc = by_grade_corp.setdefault((gcode, corp), [0.0, 0.0, price, price])
+        acc[0] += qty
+        acc[1] += qty * price
+        acc[2] = min(acc[2], price)
+        acc[3] = max(acc[3], price)
+        total = grade_totals.setdefault(gcode, [0.0, 0.0, price, price])
+        total[0] += qty
+        total[1] += qty * price
+        total[2] = min(total[2], price)
+        total[3] = max(total[3], price)
+
+    def _corp_rank(corp: str) -> tuple[int, str]:
+        if corp_order and corp in corp_order:
+            return corp_order.index(corp), corp
+        return len(corp_order or []), corp
+
+    ordered_corps = sorted(seen_corps, key=_corp_rank)
+    grades: list[dict] = []
+    for gcode in AUCTION_GRADE_ORDER:
+        total = grade_totals.get(gcode)
+        corporations = []
+        if total is not None:
+            for corp in ordered_corps:
+                acc = by_grade_corp.get((gcode, corp))
+                if acc is None:
+                    continue
+                corporations.append(
+                    {
+                        "corpName": corp,
+                        "avgPrice": round(acc[1] / acc[0], 1) if acc[0] else 0.0,
+                        "maxPrice": acc[3],
+                        "lowPrice": acc[2],
+                        "quantity": round(acc[0], 1),
+                    }
+                )
+        grades.append(
+            {
+                "gradeCode": gcode,
+                "gradeName": AUCTION_GRADE_NAMES[gcode],
+                "gradeLabel": AUCTION_GRADE_LABELS[gcode],
+                "avgPrice": round(total[1] / total[0], 1) if total and total[0] else 0.0,
+                "maxPrice": total[3] if total else 0.0,
+                "lowPrice": total[2] if total else 0.0,
+                "quantity": round(total[0], 1) if total else 0.0,
+                "corporations": corporations,
+            }
+        )
+    return {"unitName": unit_name, "grades": grades}

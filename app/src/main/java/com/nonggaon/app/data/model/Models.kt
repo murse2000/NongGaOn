@@ -112,6 +112,20 @@ data class CorpPrice(
     val avgPrice: Double = 0.0,
     val maxPrice: Double = 0.0,
     val lowPrice: Double = 0.0,
+    /** 등급별 집계에서의 거래량(거래 단위 수량 합). 전체 법인별가격에서는 0 */
+    val quantity: Double = 0.0,
+)
+
+/** 등급별(특·상·보통·하) 법인 가격 — 경매결과의 출하자 부여 등급 기준 */
+data class CorpGrade(
+    val gradeCode: String = "",
+    val gradeName: String = "",
+    val gradeLabel: String = "",
+    val avgPrice: Double = 0.0,
+    val maxPrice: Double = 0.0,
+    val lowPrice: Double = 0.0,
+    val quantity: Double = 0.0,
+    val corporations: List<CorpPrice> = emptyList(),
 )
 
 data class CorpsResponse(
@@ -124,6 +138,12 @@ data class CorpsResponse(
     val todayLow: Double = 0.0,
     val dayRate: Double = 0.0,
     val corporations: List<CorpPrice> = emptyList(),
+    /** 등급별 법인 가격 (특·상·보통·하). 경매결과가 없으면 빈 목록 */
+    val grades: List<CorpGrade> = emptyList(),
+    /** 등급별 집계의 대표 거래단위 (예: "20kg") */
+    val gradeUnit: String = "",
+    /** 등급 기준 출처 안내 */
+    val gradeSource: String = "",
 )
 
 data class ServerMeta(

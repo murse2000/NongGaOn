@@ -13,6 +13,13 @@ class FormatTest {
     }
 
     @Test
+    fun `formatQuantity keeps integers and rounds decimals to one place`() {
+        assertEquals("0", formatQuantity(0.0))
+        assertEquals("1,234", formatQuantity(1234.0))
+        assertEquals("258.5", formatQuantity(258.5))
+    }
+
+    @Test
     fun `day change up is positive arrow with percent and gap`() {
         val result = formatDayChange(rate = 103.1, gap = 1067.0)
         assertEquals(1, result?.second)
