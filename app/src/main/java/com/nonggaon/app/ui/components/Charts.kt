@@ -2,7 +2,6 @@ package com.nonggaon.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,14 +22,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nonggaon.app.ui.theme.UpRed
 
-/** 범위 내 값들을 캔버스 좌표로 정규화한다 */
+/** normalize()의 위아래 여백: 데이터 범위 대비 24% (축 라벨 위치 계산과 공유) */
+private const val PADDING_FRACTION = 0.24
+
+/** 범위 내 값들을 캔버스 좌표(0..1)로 정규화한다 */
 private fun normalize(values: List<Double>): List<Double> {
     if (values.isEmpty()) return emptyList()
     val min = values.min()
     val max = values.max()
     val range = (max - min).takeIf { it > 0 } ?: 1.0
-    // 위아래 여백 12%
-    val padded = range * 0.24
+    val padded = range * PADDING_FRACTION
     val lo = min - padded
     val hi = max + padded
     return values.map { (it - lo) / (hi - lo) }
@@ -104,24 +105,44 @@ fun PriceChart(
         val fillBrush = Brush.verticalGradient(
             colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f)),
         )
-        // 가격축 라벨 (최고/중간/최저) — normalize 패딩 기준 그리드와 근사 정렬
+        // 가격축 라벨 (최고/중간/최저) — normalize()와 같은 좌표계로 실제 커브의 y 위치에 맞춘다.
+        // normalize: (v - lo) / (hi - lo), lo = min - p*range, hi = max + p*range
+        // → 최고/최저의 정규화 값은 각각 1/(1+2p), p/(1+2p) (중간은 0.5)
         val minV = values.min()
         val maxV = values.max()
         val midV = (minV + maxV) / 2.0
-        Column(
+        val spanFactor = 1.0 + 2 * PADDING_FRACTION
+        val yFractionsFromTop = listOf(
+            1.0 - 1.0 / spanFactor, // 최고
+            0.5,                     // 중간
+            1.0 - PADDING_FRACTION / spanFactor, // 최저
+        )
+        androidx.compose.ui.layout.Layout(
+            content = {
+                listOf(maxV, midV, minV).forEach { v ->
+                    Text(
+                        text = com.nonggaon.app.util.formatPrice(v),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxSize()
-                .padding(end = 2.dp, top = 6.dp, bottom = 6.dp),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.End,
-        ) {
-            listOf(maxV, midV, minV).forEach { v ->
-                Text(
-                    text = com.nonggaon.app.util.formatPrice(v),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                .padding(top = 8.dp, bottom = 22.dp, end = 2.dp),
+        ) { measurables, constraints ->
+            val placeables = measurables.map {
+                it.measure(constraints.copy(minWidth = 0, minHeight = 0))
+            }
+            val height = constraints.maxHeight
+            layout(constraints.maxWidth, height) {
+                placeables.forEachIndexed { index, placeable ->
+                    val centerY = (height * yFractionsFromTop[index]).toInt()
+                    val y = (centerY - placeable.height / 2)
+                        .coerceIn(0, (height - placeable.height).coerceAtLeast(0))
+                    placeable.placeRelative(x = constraints.maxWidth - placeable.width, y = y)
+                }
             }
         }
         // 날짜축 라벨 (시작/중간/마지막 거래일)

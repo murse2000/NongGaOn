@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 자가 구축 시세 서버(LAN) http 허용. 기본은 https 강제 -->
+<!--
+  자가 구축 시세 서버(LAN·Tailscale) http 허용. 기본은 https 강제.
+  주의: Android Network Security Config의 <domain>은 호스트명/IP 리터럴만 매칭한다.
+  CIDR(예: 192.168.0.0/16)은 지원되지 않으므로 실제로 쓰는 서버 IP만 명시한다.
+-->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
+        <!-- crazyoh-server LAN -->
         <domain includeSubdomains="true">192.168.1.201</domain>
-        <domain includeSubdomains="true">192.168.0.0/16</domain>
-        <domain includeSubdomains="true">10.0.0.0/8</domain>
-        <domain includeSubdomains="true">172.16.0.0/12</domain>
-        <!-- Tailscale (crazyoh-server) -->
+        <!-- crazyoh-server Tailscale -->
         <domain includeSubdomains="true">100.115.233.123</domain>
-        <domain includeSubdomains="true">100.64.0.0/10</domain>
         <domain includeSubdomains="true">localhost</domain>
         <domain includeSubdomains="true">127.0.0.1</domain>
     </domain-config>

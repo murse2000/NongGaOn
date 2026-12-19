@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from .agromarket_client import NATIONAL_MARKETS
 from .items import ITEMS, MARKETS
-from .pricing import PricingService, fmt, today_kst
+from .pricing import PricingService, fmt, parse, today_kst
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +43,31 @@ async def collect_day(pricing: PricingService, date_str: str) -> None:
     await asyncio.gather(*(one(m) for m in NATIONAL_MARKETS))
     # 산지공판장: 일 100건 제한 하에서 하루 1회만 수집해 날짜별로 저장한다.
     # 앱 요청은 이 저장본만 조회하므로 상류 호출은 배치에서만 발생한다.
+    # 해당 날짜에 거래가 없으면(휴장일 등) 최대 4일 전까지 최신 거래일을 찾아 수집하고,
+    # 전일 대비 계산을 위해 직전 거래일(최대 4일 전)도 함께 수집한다.
     try:
-        collected = await pricing.collect_local_day(date_str)
-        logger.info("산지공판장 수집: %s (%d행)", date_str, collected)
-        await pricing.local_summary(date_str)
+        found_day: str | None = None
+        cursor = parse(date_str)
+        for _ in range(5):
+            day = fmt(cursor)
+            collected = await pricing.collect_local_day(day)
+            if collected:
+                found_day = day
+                logger.info("산지공판장 수집: %s (%d행)", day, collected)
+                break
+            cursor -= timedelta(days=1)
+        if found_day:
+            prev_cursor = parse(found_day) - timedelta(days=1)
+            for _ in range(4):
+                prev_day = fmt(prev_cursor)
+                prev_collected = await pricing.collect_local_day(prev_day)
+                if prev_collected:
+                    logger.info("산지공판장 직전 거래일 수집: %s (%d행)", prev_day, prev_collected)
+                    break
+                prev_cursor -= timedelta(days=1)
+            await pricing.local_summary(found_day)
+        else:
+            logger.info("산지공판장 수집: %s 최근 5일 데이터 없음", date_str)
     except Exception as exc:
         logger.warning("수집 실패 SANJI %s: %s", date_str, exc)
     logger.info("배치 수집 완료: %s", date_str)

@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +56,3 @@ fun ItemVisual(
         )
     }
 }
-
-/** 다크모드에서 배경이 어두운 품목 아이콘을 밝히는 래퍼 색상은 Material surface를 따른다 */
-@Composable
-fun itemVisualBackground(): Color = MaterialTheme.colorScheme.surfaceVariant

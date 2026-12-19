@@ -7,6 +7,8 @@ import com.nonggaon.app.data.model.DEFAULT_ITEMS
 import com.nonggaon.app.data.model.ItemMaster
 import com.nonggaon.app.data.model.Market
 import com.nonggaon.app.data.repository.PriceRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +26,9 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
 
     private val _state = MutableStateFlow(CompareUiState())
     val state: StateFlow<CompareUiState> = _state.asStateFlow()
+
+    /** 진행 중인 로드 작업. 시장/품목을 빠르게 바꿔도 마지막 선택만 반영되도록 취소한다. */
+    private var loadJob: Job? = null
 
     init {
         load()
@@ -45,11 +50,14 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
 
     private fun load() {
         val current = _state.value
-        viewModelScope.launch {
-            _state.value = current.copy(loading = true, error = null)
+        loadJob?.cancel()
+        _state.value = current.copy(loading = true, error = null)
+        loadJob = viewModelScope.launch {
             try {
                 val result = repository.corps(current.market, current.selectedItem)
                 _state.value = _state.value.copy(loading = false, corps = result.data)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     loading = false,

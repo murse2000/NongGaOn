@@ -9,6 +9,8 @@ import com.nonggaon.app.data.model.GradesResponse
 import com.nonggaon.app.data.model.Market
 import com.nonggaon.app.data.model.PricePoint
 import com.nonggaon.app.data.repository.PriceRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +53,13 @@ class DetailViewModel(
     private val _state = MutableStateFlow(DetailUiState(itemName = item.name))
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
+    /** 진행 중인 시계열 로드. 새 로드 시작 시 취소해 낡은 응답이 화면을 덮지 않게 한다. */
+    private var loadJob: Job? = null
+
+    /** 등급·법인·낙찰 내역 보조 로드. 날짜/기간이 바뀌면 토큰을 올려 이전 응답을 무시한다. */
+    private var auxJob: Job? = null
+    private var auxToken = 0
+
     init {
         load(days = 30)
     }
@@ -67,13 +76,28 @@ class DetailViewModel(
     /** 일자 선택: 등급별·법인별·낙찰 내역을 해당 날짜로 다시 조회한다 */
     fun selectDate(date: String?) {
         if (date == _state.value.selectedDate) return
-        _state.value = _state.value.copy(selectedDate = date, grades = null, corps = null, auctions = null)
-        viewModelScope.launch { loadAux(date) }
+        _state.value = _state.value.copy(
+            selectedDate = date,
+            grades = null,
+            corps = null,
+            auctions = null,
+        )
+        launchAux(date)
     }
 
     private fun load(days: Int) {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(loading = true, days = days, error = null)
+        loadJob?.cancel()
+        cancelAux()
+        loadJob = viewModelScope.launch {
+            _state.value = _state.value.copy(
+                loading = true,
+                days = days,
+                error = null,
+                selectedDate = null,
+                grades = null,
+                corps = null,
+                auctions = null,
+            )
             try {
                 val seriesResult = repository.series(market, item, days, "ALL")
                 val all = seriesResult.data
@@ -86,6 +110,8 @@ class DetailViewModel(
                     fromCache = seriesResult.fromCache,
                 )
                 applyUnit(repUnit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     loading = false,
@@ -93,19 +119,34 @@ class DetailViewModel(
                 )
                 return@launch
             }
-
-            loadAux(null)
+            launchAux(null)
         }
     }
 
-    private suspend fun loadAux(date: String?) {
-        // 등급별·법인별·낙찰 내역은 보조 데이터라 실패해도 차트를 막지 않는다
-        runCatching { repository.grades(market, item, date) }
-            .onSuccess { _state.value = _state.value.copy(grades = it.data) }
-        runCatching { repository.corps(market, item, date) }
-            .onSuccess { _state.value = _state.value.copy(corps = it.data) }
-        runCatching { repository.auctions(market, item, date) }
-            .onSuccess { _state.value = _state.value.copy(auctions = it.data) }
+    private fun cancelAux() {
+        auxJob?.cancel()
+        auxJob = null
+        auxToken++
+    }
+
+    private fun launchAux(date: String?) {
+        auxJob?.cancel()
+        val token = ++auxToken
+        auxJob = viewModelScope.launch {
+            // 등급별·법인별·낙찰 내역은 보조 데이터라 실패해도 차트를 막지 않는다.
+            // 응답 적용 직전에 토큰을 확인해 늦게 끝난 이전 요청이 새 상태를 덮지 않게 한다.
+            val grades = runCatching { repository.grades(market, item, date) }.getOrNull()
+            if (token != auxToken) return@launch
+            _state.value = _state.value.copy(grades = grades?.data)
+
+            val corps = runCatching { repository.corps(market, item, date) }.getOrNull()
+            if (token != auxToken) return@launch
+            _state.value = _state.value.copy(corps = corps?.data)
+
+            val auctions = runCatching { repository.auctions(market, item, date) }.getOrNull()
+            if (token != auxToken) return@launch
+            _state.value = _state.value.copy(auctions = auctions?.data)
+        }
     }
 
     private fun applyUnit(unit: String?) {

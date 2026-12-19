@@ -36,7 +36,7 @@ import com.nonggaon.app.ui.settings.SettingsScreen
 object Routes {
     const val HOME = "home"
     const val COMPARE = "compare"
-    const val RAW = "raw"
+    const val LINKS = "links"
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{market}/{itemId}"
 
@@ -51,7 +51,7 @@ fun NongGaOnNav(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.COMPARE, Routes.RAW, Routes.SETTINGS)
+    val showBottomBar = currentRoute in listOf(Routes.HOME, Routes.COMPARE, Routes.LINKS, Routes.SETTINGS)
 
     Scaffold(
         bottomBar = {
@@ -60,7 +60,7 @@ fun NongGaOnNav(
                     val destinations = listOf(
                         Triple(Routes.HOME, "시세홈", Icons.Filled.Home),
                         Triple(Routes.COMPARE, "법인비교", null),
-                        Triple(Routes.RAW, "링크", null),
+                        Triple(Routes.LINKS, "링크", null),
                         Triple(Routes.SETTINGS, "설정", Icons.Filled.Settings),
                     )
                     destinations.forEach { (route, label, icon) ->
@@ -83,7 +83,7 @@ fun NongGaOnNav(
                                         painter = painterResource(R.drawable.ic_nav_chart),
                                         contentDescription = label,
                                     )
-                                    Routes.RAW -> Icon(
+                                    Routes.LINKS -> Icon(
                                         painter = painterResource(R.drawable.ic_nav_link),
                                         contentDescription = label,
                                     )
@@ -121,7 +121,7 @@ fun NongGaOnNav(
                 CompareScreen(viewModel = viewModel)
             }
 
-            composable(Routes.RAW) {
+            composable(Routes.LINKS) {
                 LinksScreen()
             }
 
@@ -132,7 +132,6 @@ fun NongGaOnNav(
                     repository = container.repository,
                     updateState = container.updateCoordinator.state,
                     onCheckUpdate = { container.updateCoordinator.checkNow(manual = true) },
-                    onClearCache = { /* 화면이 직접 캐시를 비우고 안내 */ },
                     onServerChanged = onServerChanged,
                 )
             }

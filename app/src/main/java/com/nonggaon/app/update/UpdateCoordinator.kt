@@ -33,15 +33,13 @@ class UpdateCoordinator(
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
-    private var lastCheckedReleaseTag: String? = null
-
     fun checkNow(manual: Boolean = false) {
-        if (_state.value is UpdateUiState.Checking) return
+        // 확인 중이거나 다운로드 중이면 중복 확인으로 상태를 덮지 않는다
+        if (_state.value is UpdateUiState.Checking || _state.value is UpdateUiState.Downloading) return
         _state.value = UpdateUiState.Checking
         scope.launch {
             when (val result = updater.checkForUpdate()) {
                 is UpdateCheckResult.Available -> {
-                    lastCheckedReleaseTag = result.release.tagName
                     _state.value = UpdateUiState.Available(result.release)
                 }
                 UpdateCheckResult.UpToDate -> _state.value = UpdateUiState.UpToDate

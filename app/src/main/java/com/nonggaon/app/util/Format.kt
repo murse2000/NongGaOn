@@ -40,7 +40,11 @@ fun formatDayChange(rate: Double, gap: Double): Pair<String, Int>? {
         percent < -0.05 -> "-"
         else -> ""
     }
-    val text = if (arrow == 0) "보합 0.0%" else "$sign${"%.1f".format(kotlin.math.abs(percent))}% (${formatSignedGap(gap)})"
+    val text = if (arrow == 0) {
+        "보합 0.0%"
+    } else {
+        "$sign${String.format(Locale.KOREA, "%.1f", kotlin.math.abs(percent))}% (${formatSignedGap(gap)})"
+    }
     return text to arrow
 }
 

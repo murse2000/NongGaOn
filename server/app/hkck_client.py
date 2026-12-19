@@ -125,9 +125,9 @@ class HkckClient:
         return rows
 
     async def daily_average(self, date_str: str, keyword: str) -> dict | None:
-        """반입량 가중평균가, 최고/최저, 대표 규격 계산."""
+        """반입량 가중평균가, 최고/최저, 대표 규격 계산 (품목명이 정확히 일치하는 행만)."""
         rows = await self.fetch_rows(date_str, keyword)
-        keyword_rows = [r for r in rows if r["itemName"] == keyword] or rows
+        keyword_rows = [r for r in rows if r["itemName"] == keyword]
         if not keyword_rows:
             return None
         total_weight = sum(r["quantity"] for r in keyword_rows)

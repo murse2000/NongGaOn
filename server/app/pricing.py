@@ -18,8 +18,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 KST = timezone(timedelta(hours=9))
-FRESH_TTL_SECONDS = 30 * 60       # 기준일(최신 거래일) 포함 구간 캐시 TTL
-PAST_TTL_SECONDS = -1             # 과거 구간: 무기한 캐시
+FRESH_TTL_SECONDS = 30 * 60           # 장중 최신 거래일 캐시 TTL
+AFTER_CLOSE_TTL_SECONDS = 6 * 3600    # 장 마감(16시)~다음날 아침: 재크롤 억제
+FINAL_TTL_SECONDS = 12 * 3600         # 최신 거래일이 오늘이 아닌 경우(휴장일 등)
+EMPTY_TTL_SECONDS = 120               # 빈 결과는 짧게만 캐시
+PAST_TTL_SECONDS = -1                 # 과거 구간: 무기한 캐시
 
 
 def today_kst() -> date:
@@ -83,6 +86,24 @@ def _parse_price(text: object) -> float:
 def _hint_kg(item: ItemMaster) -> float | None:
     match = re.search(r"(\d+(?:\.\d+)?)\s*kg", item.unit_hint, re.I)
     return float(match.group(1)) if match else None
+
+
+_ITEM_BREED_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def matches_item(row: dict, item: ItemMaster) -> bool:
+    """경매 행이 품목에 해당하는지 판정한다 (전 시장 공통 매칭 정책).
+
+    품목명이 정확히 같거나 품종명이 "품목(품종)" / "품목 ..." 형태일 때만 포함한다.
+    ("고구마" ↔ "고구마순", "마늘" ↔ "마늘쫑" 같은 별개 품목이 섞이지 않도록)
+    """
+    if str(row.get("itemName", "")).strip() == item.name:
+        return True
+    pattern = _ITEM_BREED_RE_CACHE.get(item.name)
+    if pattern is None:
+        pattern = re.compile(rf"^{re.escape(item.name)}(?:$|[\s(])")
+        _ITEM_BREED_RE_CACHE[item.name] = pattern
+    return pattern.match(str(row.get("breedName", "")).strip()) is not None
 
 
 # BIX5 등급 산출 비중 (웹 공지: 특 5% / 상 35% / 보통 40% / 하 20%)
@@ -220,9 +241,21 @@ class PricingService:
 
     # -- 가격 시계열 ----------------------------------------------------
     def _ttl_for(self, end_date: str, latest: str | None) -> float:
-        if latest is not None and end_date >= latest:
-            return FRESH_TTL_SECONDS
-        return PAST_TTL_SECONDS
+        """캐시 TTL 정책.
+
+        - 과거 거래일(end_date < latest): 확정 데이터이므로 영구 캐시
+        - 최신 거래일이 오늘이 아닌 경우(주말·휴장일): 12시간
+        - 장 마감(16시~다음날 7시) 이후: 6시간 (배치 후 불필요한 재크롤 방지)
+        - 장중: 30분
+        """
+        if latest is not None and end_date < latest:
+            return PAST_TTL_SECONDS
+        if latest is not None and latest < fmt(today_kst()):
+            return FINAL_TTL_SECONDS
+        now = datetime.now(KST)
+        if now.hour >= 16 or now.hour < 7:
+            return AFTER_CLOSE_TTL_SECONDS
+        return FRESH_TTL_SECONDS
 
     async def series(
         self,
@@ -237,8 +270,14 @@ class PricingService:
         "0"=특, "1"=상, "2"=보통, "3"=하 등급 단독 조회도 지원한다.
         """
         market_code = MARKETS[market]
-        latest = await self.latest_trade_date(market)
-        itm_cd = await self.resolve_itm_cd(item, market, std_date=min(end_date, latest))
+        latest: str | None = None
+        try:
+            latest = await self.latest_trade_date(market)
+        except Exception as exc:
+            logger.warning("기준 거래일 조회 실패(%s): %s", market, exc)
+        itm_cd = await self.resolve_itm_cd(
+            item, market, std_date=min(end_date, latest) if latest else end_date
+        )
         cache_key = f"price|v3|{market}|{itm_cd}|{grade_cd}|{start_date}|{end_date}"
         cached = self._cache.get(cache_key)
         if cached is not None:
@@ -272,11 +311,6 @@ class PricingService:
 
         if not points:
             points = await self._hkck_series(market, item, start_date, end_date)
-        latest = None
-        try:
-            latest = await self.latest_trade_date(market)
-        except Exception:
-            pass
         self._cache.set(cache_key, points, self._ttl_for(end_date, latest))
         return points
 
@@ -311,7 +345,13 @@ class PricingService:
             "date": date_str,
             "items": items_out,
         }
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        latest: str | None = None
+        try:
+            latest = await self.latest_trade_date(market)
+        except Exception:
+            pass
+        ttl = self._ttl_for(date_str, latest) if items_out else EMPTY_TTL_SECONDS
+        self._cache.set(cache_key, result, ttl)
         return result
 
     async def grades(self, market: str, item: ItemMaster, date_str: str) -> list[dict]:
@@ -415,7 +455,7 @@ class PricingService:
                 logger.warning("hkck 낙찰내역 조회 실패(%s %s): %s", item.item_id, date_str, exc)
                 rows = []
             result["rows"] = [r for r in rows if r.get("itemName") == item.name]
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        self._cache.set(cache_key, result, FRESH_TTL_SECONDS)
         return result
 
     # ── 전국 공영도매시장 (aT 도매유통정보 실시간 경매) ──────────────
@@ -475,10 +515,7 @@ class PricingService:
         self, rows: list[dict], item: ItemMaster, market: str, date_str: str
     ) -> list[dict]:
         """행들을 품목 매칭 후 단량(spec)별 가중평균 행으로 집계한다."""
-        matched = [
-            r for r in rows
-            if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
-        ]
+        matched = [r for r in rows if matches_item(r, item)]
         groups: dict[str, list[dict]] = {}
         for r in matched:
             if float(r.get("quantity", 0) or 0) <= 0:
@@ -524,7 +561,7 @@ class PricingService:
     async def national_summary(self, market: str, date_str: str | None) -> dict:
         if not date_str:
             date_str = await self.national_latest_date(market)
-        cache_key = f"national_summary|v1|{market}|{date_str}"
+        cache_key = f"national_summary|v2|{market}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -569,14 +606,20 @@ class PricingService:
             items_out.append(rep_with_units)
 
         result = {"market": market, "date": date_str, "items": items_out}
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        latest: str | None = None
+        try:
+            latest = await self.national_latest_date(market)
+        except Exception:
+            pass
+        ttl = self._ttl_for(date_str, latest) if items_out else EMPTY_TTL_SECONDS
+        self._cache.set(cache_key, result, ttl)
         return result
 
     async def national_series(
         self, market: str, item: ItemMaster, start_date: str, end_date: str
     ) -> list[dict]:
         """기간 내 날짜별 단위별 집계 행들을 반환한다."""
-        cache_key = f"national_series|v1|{market}|{item.item_id}|{start_date}|{end_date}"
+        cache_key = f"national_series|v2|{market}|{item.item_id}|{start_date}|{end_date}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -602,7 +645,7 @@ class PricingService:
 
     async def national_auctions(self, market: str, item: ItemMaster, date_str: str) -> dict:
         """전국 시장 개별 낙찰 행 (상세 낙찰 내역용)."""
-        cache_key = f"national_auctions|v1|{market}|{item.item_id}|{date_str}"
+        cache_key = f"national_auctions|v2|{market}|{item.item_id}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -617,7 +660,7 @@ class PricingService:
                 "price": float(r.get("price", 0) or 0),
             }
             for r in rows
-            if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+            if matches_item(r, item)
         ]
         result = {
             "market": market,
@@ -626,48 +669,64 @@ class PricingService:
             "source": "aT 도매유통정보 실시간 경매",
             "rows": out_rows,
         }
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        latest: str | None = None
+        try:
+            latest = await self.national_latest_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, result, self._ttl_for(date_str, latest))
         return result
 
     # ── 산지공판장 (aT localSale OpenAPI, 일 100건 제한 → 배치 수집 후 캐시 제공) ──
 
     def local_latest_date(self) -> str:
-        """캐시에 저장된 산지공판장 데이터의 최신 날짜 (상류 호출 없이 캐시만 조회)."""
-        prefix = "local_rows|v1|"
-        dates = [
-            key[len(prefix) :]
-            for key in self._cache.keys_with_prefix(prefix)
-            if len(key) > len(prefix)
-        ]
-        return max(dates) if dates else fmt(today_kst())
+        """저장된 산지공판장 데이터 중 '비어 있지 않은' 최신 날짜 (상류 호출 없음)."""
+        prefix = "local_rows|v2|"
+        dates = sorted(
+            (
+                key[len(prefix) :]
+                for key in self._cache.keys_with_prefix(prefix)
+                if len(key) > len(prefix)
+            ),
+            reverse=True,
+        )
+        for date in dates:
+            stored = self._cache.get(prefix + date)
+            if stored:
+                return date
+        return fmt(today_kst())
 
     async def collect_local_day(self, date_str: str) -> int:
         """배치 전용: 산지공판장 하루 전체를 수집해 날짜별로 저장한다.
 
         일일 API 한도(100건) 안에서 페이지 2회(행 1000건×2)로 하루 전체를 받는다.
         앱 요청 경로는 이 저장본만 조회하며 상류를 호출하지 않는다.
+        빈 결과는 영구 캐시하지 않는다 (한도 초과·일시 오류가 고착되지 않도록).
         """
         if self._agro is None:
             return 0
-        cache_key = f"local_rows|v1|{date_str}"
-        if self._cache.get(cache_key) is not None:
-            return 0
+        cache_key = f"local_rows|v2|{date_str}"
+        existing = self._cache.get(cache_key)
+        if existing:
+            return len(existing)  # 이미 비어 있지 않은 저장본이 있음 (재수집 안 함)
         rows = await self._agro.fetch_local_sale(date_str)
         if rows:
             # 수집된 날짜는 확정 데이터라 무기한 캐시
             self._cache.set(cache_key, rows, -1)
+        else:
+            self._cache.delete(cache_key)
         return len(rows)
 
     async def local_rows(self, date_str: str) -> list[dict]:
         """저장된 산지공판장 행만 조회한다 (상류 호출 없음)."""
-        cache_key = f"local_rows|v1|{date_str}"
+        cache_key = f"local_rows|v2|{date_str}"
         cached = self._cache.get(cache_key)
         return cached if cached is not None else []
 
     async def local_summary(self, date_str: str | None) -> dict:
         if not date_str:
             date_str = self.local_latest_date()
-        cache_key = f"local_summary|v1|{date_str}"
+        cache_key = f"local_summary|v2|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -688,11 +747,16 @@ class PricingService:
                 continue
             for p in points:
                 p["source"] = "aT 산지공판장"
-            prev_date = fmt(parse(found_date) - timedelta(days=1))
             rep = max(points, key=lambda p: float(p.get("_totalQty", 0)))
-            prev_rows = await self.local_rows(prev_date)
-            prev_points = self._aggregate_item(prev_rows, item, "SANJI", prev_date)
-            if prev_points:
+            # 전일(직전 거래일) 대비: 휴장일을 건너뛰도록 최대 4일 전까지 저장본을 찾는다
+            for back_prev in range(1, 5):
+                prev_date = fmt(parse(found_date) - timedelta(days=back_prev))
+                prev_rows = await self.local_rows(prev_date)
+                if not prev_rows:
+                    continue
+                prev_points = self._aggregate_item(prev_rows, item, "SANJI", prev_date)
+                if not prev_points:
+                    continue
                 prev_rep = max(prev_points, key=lambda p: float(p.get("_totalQty", 0)))
                 prev_avg = float(prev_rep.get("avgPrice", 0) or 0)
                 if prev_avg > 0:
@@ -702,6 +766,7 @@ class PricingService:
                         "dayGap": round(gap, 1),
                         "dayRate": round(float(rep["avgPrice"]) / prev_avg * 100, 2),
                     }
+                break
             rep_with_units = {k: v for k, v in rep.items() if not k.startswith("_")}
             rep_with_units["units"] = [
                 {k: v for k, v in p.items() if not k.startswith("_")} for p in points
@@ -709,13 +774,15 @@ class PricingService:
             items_out.append(rep_with_units)
 
         result = {"market": "SANJI", "date": date_str, "items": items_out}
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        # 저장본에서 계산하므로 비어 있을 때만 짧게 캐시해 배치 반영 지연을 줄인다
+        ttl = PAST_TTL_SECONDS if items_out else EMPTY_TTL_SECONDS
+        self._cache.set(cache_key, result, ttl)
         return result
 
     async def local_series(
         self, item: ItemMaster, start_date: str, end_date: str
     ) -> list[dict]:
-        cache_key = f"local_series|v1|{item.item_id}|{start_date}|{end_date}"
+        cache_key = f"local_series|v2|{item.item_id}|{start_date}|{end_date}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -733,11 +800,11 @@ class PricingService:
             )
             cursor += timedelta(days=1)
         points.sort(key=lambda p: (p["date"], -float(p.get("unitQty", 0))))
-        self._cache.set(cache_key, points, self._ttl_for(end_date, end_date))
+        self._cache.set(cache_key, points, PAST_TTL_SECONDS)
         return points
 
     async def local_auctions(self, item: ItemMaster, date_str: str) -> dict:
-        cache_key = f"local_auctions|v1|{item.item_id}|{date_str}"
+        cache_key = f"local_auctions|v2|{item.item_id}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -752,7 +819,7 @@ class PricingService:
                 "price": float(r.get("price", 0) or 0),
             }
             for r in rows
-            if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
+            if matches_item(r, item)
         ]
         result = {
             "market": "SANJI",
@@ -761,135 +828,7 @@ class PricingService:
             "source": "aT 산지공판장",
             "rows": out_rows,
         }
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
-        return result
-
-    async def raw_all(
-        self,
-        market: str,
-        item: ItemMaster,
-        date_str: str,
-    ) -> dict:
-        """정규화 전 원본 데이터 묶음 (Raw 탭 조회용).
-
-        - BIX5 품종별가격 원본 행
-        - 한국청과 당일시세 원본 행 (파싱 후 행 단위)
-        - 법인별가격 원본 행 (해당 품목코드 필터)
-        """
-        if market == "SANJI":
-            rows = await self.local_rows(date_str)
-            matched = [
-                r for r in rows
-                if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
-            ]
-            return {
-                "market": market,
-                "itemId": item.item_id,
-                "itemName": item.name,
-                "date": date_str,
-                "sources": [
-                    {
-                        "name": "aT 산지공판장 원본 (localSale)",
-                        "url": "https://at.agromarket.kr/openApi/price/localSale.do",
-                        "rows": matched,
-                    }
-                ],
-            }
-        if self.is_national(market):
-            rows = await self.national_rows(market, date_str, item)
-            matched = [
-                r for r in rows
-                if item.name in str(r.get("itemName", "")) or item.name in str(r.get("breedName", ""))
-            ]
-            return {
-                "market": market,
-                "itemId": item.item_id,
-                "itemName": item.name,
-                "date": date_str,
-                "sources": [
-                    {
-                        "name": "aT 도매유통정보 실시간 경매 원본",
-                        "url": "https://at.agromarket.kr/domeinfo/sanRealtime.do",
-                        "rows": matched,
-                    }
-                ],
-            }
-        market_code = MARKETS[market]
-        cache_key = f"raw|v1|{market}|{item.item_id}|{date_str}"
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            return cached  # type: ignore[return-value]
-
-        itm_cd = await self.resolve_itm_cd(item, market, std_date=date_str)
-        sources: list[dict] = []
-
-        # 1) BIX5 품종별가격 원본
-        try:
-            bix_rows = await self._client.price_series(
-                market_code,
-                item.handl_clss_cd,
-                item.rptv_itm_cd,
-                itm_cd,
-                date_str,
-                date_str,
-                grd_cd="0",
-            )
-        except Exception as exc:
-            logger.warning("raw BIX 조회 실패: %s", exc)
-            bix_rows = []
-        sources.append(
-            {"name": "BIX5 품종별가격 원본", "url": f"{'https://db.garak.co.kr:9443'}/shares/{'423d5275f3c941269c2f2ef5280c6b4e'}", "rows": bix_rows}
-        )
-
-        # 2) 한국청과 당일시세 원본 행
-        hkck_rows: list[dict] = []
-        if self._hkck is not None:
-            try:
-                hkck_rows = [
-                    r
-                    for r in await self._hkck.fetch_rows(date_str, item.name)
-                    if r.get("itemName") == item.name
-                ]
-            except Exception as exc:
-                logger.warning("raw hkck 조회 실패: %s", exc)
-        sources.append(
-            {"name": "한국청과 당일시세 원본", "url": "https://www.hkck.co.kr/price/today_pum.aspx", "rows": hkck_rows}
-        )
-
-        # 3) 법인별가격 원본 (품목코드 필터)
-        try:
-            corp_rows_all = await self._client.query(
-                CORP_BIX_ID,
-                {
-                    "mrktDiv": market_code,
-                    "startDate": date_str,
-                    "stdDate": date_str,
-                    "endDate": date_str,
-                    "handlClssCd": "2",
-                    "selectedItmCd": "",
-                    "selectedRptvItmCd": "",
-                    "selectedItmNm": "",
-                    "unitQty": "",
-                },
-            )
-            corp_rows = [
-                r for r in corp_rows_all if str(r.get("품목코드", "")) == item.rptv_itm_cd
-            ]
-        except Exception as exc:
-            logger.warning("raw 법인별 조회 실패: %s", exc)
-            corp_rows = []
-        sources.append(
-            {"name": "법인별가격 원본", "url": "https://db.garak.co.kr:9443/shares/4a0df2d884b8af00bf113c84a1bc84f3", "rows": corp_rows}
-        )
-
-        result = {
-            "market": market,
-            "itemId": item.item_id,
-            "itemName": item.name,
-            "date": date_str,
-            "sources": sources,
-        }
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        self._cache.set(cache_key, result, PAST_TTL_SECONDS)
         return result
 
     async def corporations(
@@ -964,5 +903,10 @@ class PricingService:
             "dayRate": _parse_price(avg_row.get("평균")),
             "corporations": corporations,
         }
-        self._cache.set(cache_key, result, self._ttl_for(date_str, date_str))
+        latest: str | None = None
+        try:
+            latest = await self.latest_trade_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, result, self._ttl_for(date_str, latest))
         return result

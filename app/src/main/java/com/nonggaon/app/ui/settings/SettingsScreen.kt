@@ -57,7 +57,6 @@ fun SettingsScreen(
     repository: PriceRepository,
     updateState: StateFlow<UpdateUiState>,
     onCheckUpdate: () -> Unit,
-    onClearCache: () -> Unit,
     onServerChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -342,7 +341,6 @@ fun SettingsScreen(
                             cacheCleared = true
                             cacheCount = 0
                         }
-                        onClearCache()
                     },
                 ) { Text("캐시 지우기") }
             }

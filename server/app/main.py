@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -18,12 +19,17 @@ from fastapi.responses import Response
 
 from .agromarket_client import ALL_MARKET_CODES, AgroMarketClient
 from .cache import SqliteCache
+from .collector import collector_loop
 from .garak_client import GarakBixClient, GarakBixError
 from .hkck_client import HkckClient
 from .items import CORPORATIONS, ITEMS, ITEM_MAP, MARKETS
 from .pricing import PricingService, fmt, parse, today_kst
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx는 INFO 레벨에서 요청 URL(쿼리스트링 포함)을 로깅한다.
+# 산지공판장 OpenAPI 키(serviceKey)가 로그에 남지 않도록 WARNING 이상만 기록한다.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 DATA_DIR = os.environ.get("NONGKAON_DATA_DIR", "./data")
@@ -40,18 +46,35 @@ pricing = PricingService(client, cache, hkck_client, agro_client)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    yield
-    await client.aclose()
-    await hkck_client.aclose()
-    await agro_client.aclose()
+    # 기동 시 최신 거래일 수집 + 매일 15:30 KST 정기 수집 (일 100건 API 한도 보호)
+    collector_task = asyncio.create_task(collector_loop(pricing))
+    try:
+        yield
+    finally:
+        collector_task.cancel()
+        await client.aclose()
+        await hkck_client.aclose()
+        await agro_client.aclose()
 
 
 app = FastAPI(title="NongGaOn Sise API", version="1.0.0", lifespan=lifespan)
 
 
 def _upstream_error(exc: Exception) -> HTTPException:
+    # 예외 원문(업스트림 URL·파라미터 포함 가능)은 서버 로그에만 남기고 클라이언트에는 일반 메시지
     logger.exception("upstream error")
-    return HTTPException(status_code=502, detail=f"시세 데이터 조회 실패: {exc}")
+    return HTTPException(status_code=502, detail="시세 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.")
+
+
+def _date_or_400(date: str | None) -> str | None:
+    """yyyyMMdd 형식 검증. 잘못된 값이면 400."""
+    if date is None:
+        return None
+    try:
+        datetime.strptime(date, "%Y%m%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="날짜 형식은 yyyyMMdd 입니다")
+    return date
 
 
 def _item_or_404(item_id: str):
@@ -126,6 +149,7 @@ async def markets() -> dict:
 @app.get("/api/v1/summary")
 async def summary(market: str = Query("GARAK"), date: str | None = Query(None)) -> dict:
     _check_market(market)
+    date = _date_or_400(date)
     try:
         if market == "SANJI":
             return await pricing.local_summary(date)
@@ -204,6 +228,7 @@ async def grades(
 ) -> dict:
     _check_market(market)
     master = _item_or_404(item)
+    date = _date_or_400(date)
     try:
         if market == "SANJI":
             date_str = date or pricing.local_latest_date()
@@ -227,6 +252,7 @@ async def corps(
 ) -> dict:
     _check_market(market)
     master = _item_or_404(item)
+    date = _date_or_400(date)
     try:
         if market == "SANJI":
             date_str = date or pricing.local_latest_date()
@@ -273,6 +299,7 @@ async def auctions(
     """일자별 개별 낙찰 내역 (행 단위 경락가, 한국청과 수집)."""
     _check_market(market)
     master = _item_or_404(item)
+    date = _date_or_400(date)
     try:
         if market == "SANJI":
             date_str = date or pricing.local_latest_date()
@@ -282,22 +309,6 @@ async def auctions(
             return await pricing.national_auctions(market, master, date_str)
         date_str = date or await pricing.latest_trade_date(market)
         return await pricing.auctions(market, master, date_str)
-    except GarakBixError as exc:
-        raise _upstream_error(exc) from exc
-
-
-@app.get("/api/v1/raw")
-async def raw(
-    market: str = Query("GARAK"),
-    item: str = Query(...),
-    date: str | None = Query(None),
-) -> dict:
-    """정규화 전 원본 데이터 (BIX5·한국청과·법인별가격 원본 행 묶음)."""
-    _check_market(market)
-    master = _item_or_404(item)
-    try:
-        date_str = date or await pricing.latest_trade_date(market)
-        return await pricing.raw_all(market, master, date_str)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
 
@@ -369,10 +380,6 @@ async def app_latest() -> dict:
     }
     cache.set(cache_key, result, 3600)
     return result
-
-
-class _NoStoreHeader:
-    """로그·메트릭용 미들웨어 자리 (향후 확장)."""
 
 
 @app.middleware("http")

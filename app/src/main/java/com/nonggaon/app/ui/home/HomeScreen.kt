@@ -87,7 +87,6 @@ fun HomeScreen(
 
         DateSelectionRow(
             selectedDate = state.selectedDate,
-            latestLabel = state.latestDateLabel,
             onPickDate = { showDatePicker = true },
             onResetToLatest = { viewModel.selectDate(null) },
         )
@@ -190,7 +189,6 @@ private fun HomeHeader(
 @Composable
 private fun DateSelectionRow(
     selectedDate: String?,
-    latestLabel: String?,
     onPickDate: () -> Unit,
     onResetToLatest: () -> Unit,
 ) {

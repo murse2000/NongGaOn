@@ -111,8 +111,8 @@ interface PricePointDao {
     @Query(
         """
         SELECT * FROM price_points
-        WHERE market = :market AND date = :date AND gradeCode = '0'
-        ORDER BY itemId ASC
+        WHERE market = :market AND date = :date
+        ORDER BY itemId ASC, unitQty DESC
         """
     )
     suspend fun byDate(market: String, date: String): List<PricePointEntity>

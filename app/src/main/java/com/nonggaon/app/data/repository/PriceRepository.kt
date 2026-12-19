@@ -9,7 +9,6 @@ import com.nonggaon.app.data.model.ItemDaily
 import com.nonggaon.app.data.model.ItemMaster
 import com.nonggaon.app.data.model.Market
 import com.nonggaon.app.data.model.PricePoint
-import com.nonggaon.app.data.model.ServerMeta
 import com.nonggaon.app.data.remote.NongGaonApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -35,11 +34,6 @@ class PriceRepository(
     private val api: NongGaonApi,
     private val dao: PricePointDao,
 ) {
-
-    suspend fun meta(): FetchResult<ServerMeta> {
-        val meta = api.meta()
-        return FetchResult(meta, fromCache = false, fetchedAt = System.currentTimeMillis())
-    }
 
     /**
      * 시장 요약 조회 (스파크라인 제외 — 화면은 요약만으로 즉시 갱신하고,
@@ -147,11 +141,17 @@ class PriceRepository(
         market: Market,
     ): FetchResult<List<ItemDaily>>? {
         val latestDate = dao.latestDate(market.code) ?: return null
-        val rows = dao.byDate(market.code, latestDate).map { it.toDomain() }
-        if (rows.isEmpty()) return null
-        val result = rows.mapNotNull { point ->
-            val master = items.firstOrNull { it.itemId == point.itemId }
-            master?.let { ItemDaily(it, market, point, fromCache = true) }
+        // 같은 품목의 여러 단위 행이 저장돼 있을 수 있어 품목당 1행(최대 단위)만 사용한다
+        val rowsByItem = dao.byDate(market.code, latestDate)
+            .map { it.toDomain() }
+            .groupBy { it.itemId }
+            .mapValues { (_, itemRows) -> itemRows.maxByOrNull { it.unitQty } }
+        if (rowsByItem.isEmpty()) return null
+        // 온라인 목록과 같은 품목 순서(items)로 정렬해 표시한다
+        val result = items.mapNotNull { master ->
+            rowsByItem[master.itemId]?.let { point ->
+                ItemDaily(master, market, point, fromCache = true)
+            }
         }
         if (result.isEmpty()) return null
         return FetchResult(result, fromCache = true, fetchedAt = dao.latestFetchedAt() ?: 0L)

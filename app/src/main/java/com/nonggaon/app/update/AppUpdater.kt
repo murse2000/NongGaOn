@@ -129,7 +129,9 @@ class AppUpdater(
     suspend fun downloadApk(release: ReleaseInfo, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val dest = File(dir, release.apkName)
+            // 에셋 이름에 경로 구분자가 있어도 캐시 디렉터리 밖으로 벗어나지 않도록 파일명만 사용
+            val safeName = File(release.apkName).name.ifBlank { "nonggaon.apk" }
+            val dest = File(dir, safeName)
             if (dest.exists()) dest.delete()
             val request = Request.Builder()
                 .url(release.apkUrl)
@@ -187,7 +189,7 @@ class AppUpdater(
     }
 
     companion object {
-        /** "v1.2.3" / "1.2.3" 버전 비교. 양수면 a가 최신 */
+        /** "1.2.3" 형식 버전 비교. 양수면 a가 최신, 0이면 동일 (숫자 세그먼트만 비교) */
         fun compareVersions(a: String, b: String): Int {
             val pa = a.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
             val pb = b.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
@@ -197,7 +199,7 @@ class AppUpdater(
                 val vb = pb.getOrElse(i) { 0 }
                 if (va != vb) return va.compareTo(vb)
             }
-            return a.compareTo(b)
+            return 0
         }
     }
 }

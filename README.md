@@ -1,41 +1,54 @@
 # 농가온 시세 (NongGaOn)
 
-가락시장·강서시장 도매시장 경매 시세와 도매법인(청과)별 낙찰가를 제공하는 안드로이드 앱 + 시세 수집 서버.
+가락·강서시장을 포함한 전국 공영도매시장 경매 시세와 도매법인(청과)별 낙찰가를 제공하는 안드로이드 앱 + 시세 수집 서버.
 
 - 품목: 당근, 양파, 고구마, 감자, 양배추, 마늘
-- 데이터 출처
-  - 서울시농수산식품공사 유통정보시스템 (가락·강서시장 경매제 품종별가격, 법인별가격)
-  - 한국청과 당일시세현황 (마늘 등 BIX5에 없는 품목 폴백 및 출처 병기)
+- 시장
+  - 가락시장·강서시장 — 서울시농수산식품공사 유통정보(BIX5) 경매제 품종별가격·법인별가격
+  - 전국 공영도매시장 30개(수원·안양·안산·구리·인천남촌·인천삼산·순천·광주·대전·대구·부산·울산·춘천·강릉 등) — aT 도매유통정보 실시간 경매
+  - 산지공판장 — aT 산지공판장 OpenAPI (일 100건 호출 제한 → 배치 수집 후 캐시 제공)
+  - 마늘 등 BIX5에 없는 품목은 한국청과 당일시세로 폴백(출처를 `source`에 명시)
 
 ## 구성
 
 ```
 app/        안드로이드 앱 (Kotlin + Jetpack Compose, Material3)
 server/     시세 수집 서버 (Python FastAPI, Docker)
-.github/    GitHub Actions 릴리즈 워크플로
+  app/      수집 클라이언트(BIX5·한국청과·aT) / 집계(pricing) / 배치(collector) / 캐시(cache)
+  tests/    단위 테스트 (unittest)
+.github/    GitHub Actions (릴리즈, CI)
 screenshots/ UI 캡처 이미지
 ```
 
-앱은 직접 외부 사이트를 호출하지 않습니다. `server/`가 상류(BIX5 대시보드 API, 한국청과)를 수집·캐싱해
+앱은 직접 외부 사이트를 호출하지 않습니다. `server/`가 상류 데이터를 수집·캐싱해
 정규화된 JSON API를 제공하고, 앱은 서버 장애 시 Room 로컬 캐시로 폴백합니다.
+
+## 수집·캐시 정책
+
+- **배치 수집기**(`server/app/collector.py`): 서버 기동 시 최신 거래일을, 매일 15:30(KST)에 당일 데이터를 수집해 SQLite에 날짜별로 저장합니다.
+- 앱 요청은 저장본을 읽어 즉시 응답하며, 배치에서만 상류를 호출합니다(일 100건 제한 보호).
+- TTL: 과거 거래일은 영구, 최신 거래일은 장중 30분 / 장 마감 후 6시간 / 휴장일 12시간. 빈 결과는 2분만 캐시합니다.
+- 전국 도매시장·산지공판장 데이터는 `aT` 부류/품목 코드로 필터링하고, 품목 매칭은 `matches_item()`(정확한 품목명 또는 "품목(품종)" 품종명) 하나로 통일했습니다.
 
 ## 서버 API
 
 | 엔드포인트 | 설명 |
 |---|---|
 | `GET /health` | 헬스체크 |
-| `GET /api/v1/meta` | 서버 상태, 시장별 최신 거래일 |
-| `GET /api/v1/summary?market=GARAK\|GANGSEO` | 기준일 품목별 대표 시세 |
-| `GET /api/v1/prices?market=&item=&days=&grade=` | 가격 시계열 |
-| `GET /api/v1/prices/range?market=&item=&start=&end=&grade=` | 기간 조회 |
-| `GET /api/v1/grades?market=&item=&date=` | 등급별 가격 |
-| `GET /api/v1/corps?market=&item=&date=` | 도매법인별 평균/최고/최저가 |
+| `GET /api/v1/meta` | 서버 상태, 가락/강서 최신 거래일 |
+| `GET /api/v1/markets` | 지원 시장 목록 (가락·강서 + 전국 30 + 산지공판장) |
+| `GET /api/v1/summary?market=&date=` | 기준일 품목별 대표 시세(단위별 가격 `units` 포함) |
+| `GET /api/v1/prices?market=&item=&days=&grade=` | 가격 시계열 (`grade=ALL` 등급 가중평균) |
+| `GET /api/v1/prices/range?market=&item=&start=&end=&grade=` | 기간 조회 (최대 92일) |
+| `GET /api/v1/grades?market=&item=&date=` | 등급별(특·상·보통·하) 가격 — 가락/강서 |
+| `GET /api/v1/corps?market=&item=&date=` | 도매법인별 평균/최고/최저가 — 가락/강서 |
+| `GET /api/v1/auctions?market=&item=&date=` | 일자별 개별 낙찰 내역(행 단위 경락가) |
 | `GET /api/v1/sources` | 데이터 출처 및 청과법인 링크 |
 | `GET /api/app/latest` | GitHub 최신 릴리즈 프록시 (앱 자동 업데이트용) |
 
-품목별 대표 거래단위는 서버가 품목 힌트(예: 양파 20kg)와 매칭해 선택합니다.
-마늘은 가락 BIX5 가격추이에 없어 한국청과 당일시세(반입량 가중평균)로 폴백하며 `source` 필드에 출처를 명시합니다.
-법인별가격 응답에 동아청과는 포함되지 않아(공개 항목 없음) 앱에 표시되지 않습니다.
+- 날짜 파라미터는 `yyyyMMdd` 형식이며 잘못된 값은 400을 반환합니다.
+- 법인별가격 응답에 동아청과는 포함되지 않습니다(공개 항목 없음).
+- 관리자 캐시 비우기: `POST /api/admin/cache/clear` + 헤더 `X-Admin-Token` (`.env`의 `ADMIN_TOKEN`)
 
 ## 서버 배포 (crazyoh-server)
 
@@ -46,14 +59,18 @@ docker compose up -d --build
 curl http://127.0.0.1:8090/health
 ```
 
-- 포트 `8090`, 데이터 볼륨 `./data` (SQLite 캐시)
-- 관리자 캐시 비우기: `POST /api/admin/cache/clear` + 헤더 `X-Admin-Token` (`.env`의 `ADMIN_TOKEN`)
+- 포트 `8090`, 데이터 볼륨 `./data` (SQLite 캐시 `cache.db`)
+- 환경변수(`.env`, gitignore 대상):
+  - `ADMIN_TOKEN` — 관리자 API 토큰
+  - `AGROMARKET_API_KEY` — aT 산지공판장 OpenAPI 서비스키. **저장소/앱에 넣지 않고 로그에도 남지 않도록 httpx 로거를 WARNING으로 낮춤.** 키가 노출됐다면 공공데이터포털에서 재발급하세요.
+- 리버스프록시: `https://nonggaon.dalbear.com` → Caddy(`appflowy-public-caddy-1`) → `nonggaon-api:8090`
 
-로컬 개발:
+로컬 개발·테스트:
 
 ```bash
 cd server
 pip install -r requirements.txt
+python -m unittest discover -s tests -v
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8090
 ```
 
@@ -62,44 +79,53 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8090
 요구 환경: JDK 17+, Android SDK 35
 
 ```bash
-./gradlew assembleDebug     # 디버그 (applicationId: .debug 접미사)
-./gradlew assembleRelease   # 릴리즈 (서명 설정 필요, 아래 참조)
+./gradlew testDebugUnitTest   # 단위 테스트
+./gradlew assembleDebug       # 디버그 (applicationId: .debug 접미사)
+./gradlew assembleRelease     # 릴리즈 (서명 설정 필요)
 ```
 
 `local.properties`에 `sdk.dir`를 지정해야 합니다(GitHub Actions에서는 자동).
 
-기본 시세 서버 주소는 `https://nonggaon.dalbear.com` (crazyoh-server의 Caddy 리버스프록시 경유)이며
-앱 설정 → 시세 서버에서 변경할 수 있습니다. LAN(`192.168.1.201:8090`)·Tailscale 주소도 허용돼 있습니다.
+- 기본 시세 서버 주소: `https://nonggaon.dalbear.com`
+- 주소 폴백: 마지막 성공 주소 → 설정 주소 → 도메인 → LAN(`192.168.1.201:8090`) → Tailscale(`100.115.233.123:8090`) 순으로 자동 시도
+- `network_security_config.xml`은 기본 HTTPS 강제이며, 위 서버 IP에 한해서만 cleartext를 허용합니다(CIDR은 Android NSC에서 지원되지 않아 명시 IP만 사용).
 
 ## 자동 업데이트 (GitHub 릴리즈)
 
 - 앱 시작 시(6시간 간격, 설정에서 끌 수 있음) 최신 릴리즈를 확인합니다.
   시세 서버 `/api/app/latest` 프록시를 우선 조회하고, 실패 시 GitHub API를 직접 조회합니다.
 - 새 버전이 있으면 릴리즈 노트와 함께 다운로드 → 설치를 안내합니다(APK 설치 권한 필요).
+- 버전 비교는 숫자 세그먼트 기준(`1.10.0 > 1.9.0`, `1.5 == 1.5.0`).
 
 새 버전 배포:
 
-1. `app/build.gradle.kts`의 `versionName`/`versionCode`를 올립니다.
-2. 커밋 후 태그를 올립니다: `git tag v1.1.0 && git push origin main --tags`
-3. GitHub Actions `Release` 워크플로가 서명된 APK(`nonggaon-v{버전}.apk`)를 빌드해 릴리즈에 업로드합니다.
+1. `app/build.gradle.kts`의 `versionName`과 `versionCode`를 올립니다.
+2. 커밋 후 태그를 올립니다: `git tag v1.5.2 && git push origin v1.5.2`
+3. `Release` 워크플로가 **태그와 `versionName` 일치를 검증**하고, 단위 테스트 → 서명된 APK 빌드 → 릴리즈 업로드(`nonggaon-v{버전}.apk`)를 수행합니다.
+   (불일치 시 배포가 중단됩니다 — 앱 업데이트 무한 루프 방지)
 
 ### 릴리즈 서명 (중요)
 
 - 서명 키스토어는 GitHub Secrets(`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`)로 주입됩니다.
-- **키스토어 파일과 비밀번호를 분실하면 이후 버전 업데이트가 불가능해집니다.** 안전한 곳에 백업하세요.
-- 로컬 릴리즈 빌드 시에는 루트 `keystore.properties`(gitignore 대상)와
-  `app/release.keystore`가 필요합니다.
+- **키스토어 파일과 비밀번호를 분실하면 이후 버전 자동 업데이트가 불가능합니다.** 안전한 곳에 백업하세요.
+- 로컬 릴리즈 빌드 시에는 루트 `keystore.properties`(gitignore 대상)와 `app/release.keystore`가 필요합니다.
+
+## 테스트
+
+- 앱: `FormatTest`(가격·등락 포맷), `VersionCompareTest`(버전 비교) — `app/src/test`
+- 서버: `test_pricing.py`(등급 가중평균·품목 매칭·집계·TTL·실시간 테이블 파싱), `test_cache.py`(SQLite 캐시) — `server/tests`
+- CI(`.github/workflows/ci.yml`): main 푸시/PR마다 앱·서버 단위 테스트 실행
 
 ## 앱 기능
 
-- 오늘의 시세: 가락/강서 탭, 6품목 카드(평균 낙찰가·전일대비·최고/최저·스파크라인), 당겨서 새로고침
-- 품목 상세: 기간별(7/30/90일) 차트, 거래 단위 선택, 등급별 가격, 전일/7일/전년 대비, 법인별 상위 비교
-- 법인비교: 도매법인별 기준일 평균 낙찰가 막대 비교
-- 설정: **글자 크기 모드(보통/크게/아주 크게, 즉시 전역 적용)**, 서버 주소 변경·연결 테스트,
-  자동 업데이트 확인, 캐시 관리, 데이터 출처
+- **오늘의 시세**: 시장 선택(가로 스크롤 칩, 가락·강서·전국 30·산지공판장), 날짜 선택, 6품목 카드(평균·전일대비·최고/최저·단위별 평균가·스파크라인), 당겨서 새로고침, 오프라인 캐시 폴백
+- **품목 상세**: 7/30/90일 차트(날짜축·가격축 라벨), 거래 단위 선택, 단위별 가격표, 등급별 가격, 전일/7일/전년 대비, 법인별 상위 비교, 일자별 개별 낙찰 내역
+- **법인비교**: 도매법인별 기준일 평균 낙찰가 막대 비교 (가락·강서)
+- **링크**: 참고한 도매시장·청과법인 홈페이지 바로가기
+- **설정**: 글자 크기 모드(보통/크게/아주 크게, 즉시 전역 적용), 서버 주소·연결 테스트, 자동 업데이트, 오프라인 캐시 관리, 데이터 출처
 
 ## 주의
 
 본 앱의 시세는 각 도매시장·법인의 공개 자료를 수집한 참고 정보입니다.
-실제 계약·납품의 기준 자료나 손해배상 등 증빙 자료로 사용할 수 없으며,
-출처: 서울시농수산식품공사 유통정보, 한국청과입니다.
+실제 계약·납품의 기준 자료나 손해배상 등 증빙 자료로 사용할 수 없습니다.
+출처: 서울시농수산식품공사 유통정보, 한국청과, aT 도매시장 통합홈페이지·산지공판장 OpenAPI.

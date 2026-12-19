@@ -166,11 +166,12 @@ class AgroMarketClient:
                 break
         return all_rows
 
-    async def fetch_local_sale(self, date_yyyymmdd: str, max_pages: int = 5) -> list[dict]:
+    async def fetch_local_sale(self, date_yyyymmdd: str, max_pages: int = 20) -> list[dict]:
         """산지공판장 경매 거래내역 전체 수집 (localSale.do, 페이지네이션).
 
         응답 행을 도매시장 행 형식(itemName/breedName/spec/quantity/price)으로 정규화한다.
-        일일 API 호출 제한(100건) 하에서 페이지당 1000행씩 수집한다.
+        일일 API 호출 제한(100건) 하에서 페이지당 1000행씩, 하루 최대 2만 행까지 수집한다.
+        (배치에서 하루 1회만 호출한다)
         """
         if not self._service_key:
             logger.warning("AGROMARKET_API_KEY 미설정 — 산지공판장 수집 불가")
