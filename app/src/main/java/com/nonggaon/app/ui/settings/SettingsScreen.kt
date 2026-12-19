@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,12 +24,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nonggaon.app.BuildConfig
 import com.nonggaon.app.data.local.AppPreferences
+import com.nonggaon.app.data.model.Market
 import com.nonggaon.app.data.remote.NongGaonApi
 import com.nonggaon.app.data.repository.PriceRepository
 import com.nonggaon.app.update.UpdateUiState
@@ -155,6 +160,11 @@ fun SettingsScreen(
                 )
             }
         }
+
+        Spacer(Modifier.height(24.dp))
+
+        // ── 관심 시장 ──
+        MarketFilterSection(prefs = prefs, repository = repository)
 
         Spacer(Modifier.height(24.dp))
 
@@ -423,6 +433,85 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(32.dp))
+    }
+}
+
+/**
+ * 관심 시장 설정: 홈 '오늘의 경매 시세'에 표시할 시장만 선택한다.
+ * 아무것도 선택하지 않으면 전체 시장을 표시한다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MarketFilterSection(prefs: AppPreferences, repository: PriceRepository) {
+    val selected by prefs.visibleMarketCodesFlow.collectAsState()
+    val marketsState = produceState<List<Market>>(initialValue = repository.cachedMarkets()) {
+        value = repository.markets()
+    }
+    val markets = marketsState.value
+
+    SectionTitle("관심 시장")
+    Text(
+        text = "‘오늘의 경매 시세’에 표시할 시장을 선택하세요. 선택하지 않으면 전체 시장이 표시됩니다.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 10.dp),
+    )
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            if (markets.isEmpty()) {
+                Text(
+                    text = "시장 목록을 불러오는 중입니다…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    markets.forEach { market ->
+                        val isSelected = market.code in selected
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                prefs.visibleMarketCodes = if (isSelected) {
+                                    selected - market.code
+                                } else {
+                                    selected + market.code
+                                }
+                            },
+                            label = { Text(market.displayName, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val visibleCount = if (selected.isEmpty()) markets.size else markets.count { it.code in selected }
+                    Text(
+                        text = if (selected.isEmpty()) {
+                            "전체 시장 표시 중 (${markets.size}개)"
+                        } else {
+                            "선택한 ${visibleCount}개 시장만 표시합니다"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected.isNotEmpty()) {
+                        TextButton(onClick = { prefs.visibleMarketCodes = emptySet() }) {
+                            Text("전체 보기")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

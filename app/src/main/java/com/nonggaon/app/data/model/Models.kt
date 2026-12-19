@@ -34,6 +34,16 @@ data class MarketsResponse(
     val markets: List<MarketDto> = emptyList(),
 )
 
+/**
+ * 홈 '오늘의 경매 시세'에 표시할 시장 목록을 관심 시장 필터로 거른다.
+ * - selectedCodes가 비어 있으면 전체 시장
+ * - 선택한 시장이 현재 목록에 없으면(시장 개편 등) 전체로 폴백해 빈 화면을 막는다
+ */
+fun filterVisibleMarkets(markets: List<Market>, selectedCodes: Set<String>): List<Market> {
+    if (selectedCodes.isEmpty()) return markets
+    return markets.filter { it.code in selectedCodes }.ifEmpty { markets }
+}
+
 /** 앱에서 다루는 6개 품목 마스터 (서버 items 응답이 없을 때의 정적 기본값) */
 data class ItemMaster(
     val itemId: String,

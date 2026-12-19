@@ -33,4 +33,23 @@ class MarketTest {
         assertEquals("NEW_MARKET", unknown.displayName)
         assertFalse(unknown.hasCorporations)
     }
+
+    @Test
+    fun `visible markets filter returns all when no selection`() {
+        val markets = listOf(Market.GARAK, Market.GANGSEO, Market("SUWON", "수원도매시장"))
+        assertEquals(markets, filterVisibleMarkets(markets, emptySet()))
+    }
+
+    @Test
+    fun `visible markets filter keeps only selected markets in original order`() {
+        val markets = listOf(Market.GARAK, Market.GANGSEO, Market("SUWON", "수원도매시장"))
+        val visible = filterVisibleMarkets(markets, setOf("SUWON", "GARAK"))
+        assertEquals(listOf("GARAK", "SUWON"), visible.map { it.code })
+    }
+
+    @Test
+    fun `visible markets filter falls back to all when selection matches nothing`() {
+        val markets = listOf(Market.GARAK, Market.GANGSEO)
+        assertEquals(markets, filterVisibleMarkets(markets, setOf("REMOVED_MARKET")))
+    }
 }

@@ -46,6 +46,20 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_LAST_GOOD_URL, "") ?: ""
         set(value) = prefs.edit { putString(KEY_LAST_GOOD_URL, value.trimEnd('/')) }
 
+    private val _visibleMarketCodes = MutableStateFlow(
+        parseMarketCodes(prefs.getString(KEY_VISIBLE_MARKETS, "")),
+    )
+    /** 관심 시장 필터 변경을 홈 화면에 즉시 반영하기 위한 흐름 */
+    val visibleMarketCodesFlow: StateFlow<Set<String>> = _visibleMarketCodes.asStateFlow()
+
+    /** 홈 '오늘의 경매 시세'에 표시할 시장 코드 집합. 비어 있으면 전체 시장 표시 */
+    var visibleMarketCodes: Set<String>
+        get() = _visibleMarketCodes.value
+        set(value) {
+            prefs.edit { putString(KEY_VISIBLE_MARKETS, value.sorted().joinToString(",")) }
+            _visibleMarketCodes.value = value
+        }
+
     /** 서버에서 받은 시장 목록 JSON 캐시 (오프라인·첫 실행 폴백용) */
     var marketsJson: String
         get() = prefs.getString(KEY_MARKETS_JSON, "") ?: ""
@@ -65,6 +79,10 @@ class AppPreferences(context: Context) {
         private const val KEY_DISMISSED_TAG = "dismissed_release_tag"
         private const val KEY_LAST_GOOD_URL = "last_good_server_url"
         private const val KEY_MARKETS_JSON = "markets_json"
+        private const val KEY_VISIBLE_MARKETS = "visible_market_codes"
+
+        private fun parseMarketCodes(csv: String?): Set<String> =
+            csv.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
         /** 글자 크기 단계별 배율 */
         fun fontScaleFor(level: Int): Float = when (level) {

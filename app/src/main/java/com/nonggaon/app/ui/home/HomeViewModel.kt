@@ -2,9 +2,11 @@ package com.nonggaon.app.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.model.DEFAULT_ITEMS
 import com.nonggaon.app.data.model.ItemDaily
 import com.nonggaon.app.data.model.Market
+import com.nonggaon.app.data.model.filterVisibleMarkets
 import com.nonggaon.app.data.repository.PriceRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -14,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
-    /** 시장 선택지 (서버 /api/v1/markets 기준, 캐시 사용) */
+    /** 홈에 표시할 시장 선택지 (서버 /api/v1/markets ∩ 설정의 관심 시장) */
     val markets: List<Market> = Market.FALLBACK,
     val market: Market = Market.GARAK,
     val loading: Boolean = true,
@@ -27,10 +29,19 @@ data class HomeUiState(
     val selectedDate: String? = null,
 )
 
-class HomeViewModel(private val repository: PriceRepository) : ViewModel() {
+class HomeViewModel(
+    private val repository: PriceRepository,
+    private val prefs: AppPreferences,
+) : ViewModel() {
+
+    /** 서버/캐시에서 받은 전체 시장 목록 (관심 시장 필터 적용 전) */
+    private var allMarkets: List<Market> = repository.cachedMarkets()
 
     private val _state = MutableStateFlow(
-        HomeUiState(markets = repository.cachedMarkets()),
+        run {
+            val visible = filterVisibleMarkets(allMarkets, prefs.visibleMarketCodes)
+            HomeUiState(markets = visible, market = visible.firstOrNull() ?: Market.GARAK)
+        },
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
@@ -38,8 +49,28 @@ class HomeViewModel(private val repository: PriceRepository) : ViewModel() {
     private var loadJob: Job? = null
 
     init {
+        observeMarketFilter()
         loadMarkets()
-        load(Market.GARAK)
+        load(_state.value.market)
+    }
+
+    /** 설정의 관심 시장 변경을 즉시 반영한다. 선택 중이던 시장이 사라지면 첫 시장으로 전환. */
+    private fun observeMarketFilter() {
+        viewModelScope.launch {
+            prefs.visibleMarketCodesFlow.collect { codes ->
+                applyMarketVisibility(codes)
+            }
+        }
+    }
+
+    private fun applyMarketVisibility(codes: Set<String> = prefs.visibleMarketCodes) {
+        val current = _state.value
+        val visible = filterVisibleMarkets(allMarkets, codes)
+        val stillVisible = visible.firstOrNull { it.code == current.market.code }
+        _state.value = current.copy(markets = visible, market = stillVisible ?: visible.first())
+        if (stillVisible == null && visible.isNotEmpty()) {
+            load(visible.first(), date = current.selectedDate)
+        }
     }
 
     /** 시장 목록을 서버에서 갱신해 캐시한다 (추가된 시장은 앱 업데이트 없이 노출). */
@@ -47,10 +78,8 @@ class HomeViewModel(private val repository: PriceRepository) : ViewModel() {
         viewModelScope.launch {
             val markets = repository.markets()
             if (markets.isEmpty()) return@launch
-            val current = _state.value
-            val selected = markets.firstOrNull { it.code == current.market.code }
-                ?: markets.firstOrNull() ?: Market.GARAK
-            _state.value = current.copy(markets = markets, market = selected)
+            allMarkets = markets
+            applyMarketVisibility()
         }
     }
 

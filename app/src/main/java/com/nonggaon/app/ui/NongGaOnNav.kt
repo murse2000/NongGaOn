@@ -104,7 +104,7 @@ fun NongGaOnNav(
         ) {
             composable(Routes.HOME) {
                 val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<HomeViewModel> {
-                    HomeViewModel(container.repository)
+                    HomeViewModel(container.repository, container.preferences)
                 }
                 HomeScreen(
                     viewModel = viewModel,
