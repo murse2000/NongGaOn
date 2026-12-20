@@ -13,6 +13,15 @@ class FormatTest {
     }
 
     @Test
+    fun `formatSharePercent and formatPercentValue`() {
+        assertEquals("41.5%", formatSharePercent(1990.0, 4790.0))
+        assertEquals("-", formatSharePercent(0.0, 4790.0))
+        assertEquals("-", formatSharePercent(10.0, 0.0))
+        assertEquals("16.7%", formatPercentValue(16.7))
+        assertEquals("-", formatPercentValue(0.0))
+    }
+
+    @Test
     fun `formatQuantity keeps integers and rounds decimals to one place`() {
         assertEquals("0", formatQuantity(0.0))
         assertEquals("1,234", formatQuantity(1234.0))

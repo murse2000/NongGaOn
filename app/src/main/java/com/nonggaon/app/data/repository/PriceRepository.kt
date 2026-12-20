@@ -5,12 +5,14 @@ import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.local.PricePointDao
 import com.nonggaon.app.data.local.toDomain
 import com.nonggaon.app.data.local.toEntity
+import com.nonggaon.app.data.model.CorpBreakdownResponse
 import com.nonggaon.app.data.model.CorpTrendResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
 import com.nonggaon.app.data.model.ItemDaily
 import com.nonggaon.app.data.model.ItemMaster
 import com.nonggaon.app.data.model.Market
+import com.nonggaon.app.data.model.MarketCompareResponse
 import com.nonggaon.app.data.model.PricePoint
 import com.nonggaon.app.data.remote.NongGaonApi
 import kotlinx.coroutines.async
@@ -165,6 +167,23 @@ class PriceRepository(
         days: Int,
     ): FetchResult<CorpTrendResponse> {
         val response = api.corpTrend(market.code, item.itemId, corp, grade, unit, days)
+        return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
+    }
+
+    suspend fun corpBreakdown(
+        market: Market,
+        item: ItemMaster,
+        corp: String,
+        grade: String,
+        unit: String,
+        date: String? = null,
+    ): FetchResult<CorpBreakdownResponse> {
+        val response = api.corpBreakdown(market.code, item.itemId, corp, grade, unit, date)
+        return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
+    }
+
+    suspend fun marketCompare(item: ItemMaster): FetchResult<MarketCompareResponse> {
+        val response = api.marketCompare(item.itemId)
         return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
     }
 

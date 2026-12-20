@@ -24,9 +24,26 @@ ITEMS: list[ItemMaster] = [
     ItemMaster("potato", "감자", "211", "15200", "15200", "20kg 상자"),
     ItemMaster("cabbage", "양배추", "212", "21200", "21200", "8kg 상자"),
     ItemMaster("garlic", "마늘", "215", "24300", "24311", "5kg 망"),
+    # v1.12.0 품목 확장 (BIX breedSearchData 실측 코드)
+    ItemMaster("strawberry", "딸기", "213", "22600", "22600", "2kg 상자"),
+    ItemMaster("mandarin", "감귤", "220", "41500", "41500", "5kg 상자"),
+    ItemMaster("cucumber", "오이", "213", "22300", "22302", "10kg 상자"),
+    ItemMaster("perilla_leaf", "깻잎", "212", "21500", "21500", "4kg 상자"),
+    ItemMaster("spinach", "시금치", "212", "21300", "21300", "4kg 상자"),
+    ItemMaster("tomato", "토마토", "213", "22500", "22500", "5kg 상자"),
+    ItemMaster("green_onion", "대파", "215", "24500", "24501", "10kg 단"),
+    ItemMaster("apple", "사과", "220", "41100", "41100", "10kg 상자"),
 ]
 
 ITEM_MAP = {item.item_id: item for item in ITEMS}
+
+# 전국 공영도매시장·산지공판장(aT) 수집 대상: aT 품목코드 매핑이 있는 기본 6품목.
+# 확장 품목은 가락·강서(BIX5) 전용으로 두어 aT 호출 폭증을 막는다.
+NATIONAL_ITEMS: list[ItemMaster] = [
+    item
+    for item in ITEMS
+    if item.item_id in {"carrot", "onion", "sweet_potato", "potato", "cabbage", "garlic"}
+]
 
 MARKETS = {
     "GARAK": "1",     # 가락시장

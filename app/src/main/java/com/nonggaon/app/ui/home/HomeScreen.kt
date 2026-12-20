@@ -43,13 +43,17 @@ import com.nonggaon.app.data.model.Market
 import com.nonggaon.app.ui.components.ChangeBadge
 import com.nonggaon.app.ui.components.ItemVisual
 import com.nonggaon.app.ui.components.Sparkline
+import com.nonggaon.app.ui.theme.DownBlue
+import com.nonggaon.app.ui.theme.UpRed
 import com.nonggaon.app.util.formatKoreanDate
 import com.nonggaon.app.util.formatPrice
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     onItemClick: (itemId: String, market: Market) -> Unit,
+    onOpenMarketCompare: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
     var showDatePicker by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -77,6 +81,7 @@ fun HomeScreen(
             latestDateLabel = state.latestDateLabel,
             fromCache = state.fromCache,
             onRefresh = viewModel::refresh,
+            onOpenMarketCompare = onOpenMarketCompare,
         )
 
         MarketSegmentedControl(
@@ -138,6 +143,7 @@ private fun HomeHeader(
     latestDateLabel: String?,
     fromCache: Boolean,
     onRefresh: () -> Unit,
+    onOpenMarketCompare: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -175,6 +181,9 @@ private fun HomeHeader(
                     )
                 }
             }
+        }
+        androidx.compose.material3.TextButton(onClick = onOpenMarketCompare) {
+            Text("시장 비교")
         }
         IconButton(onClick = onRefresh) {
             Icon(
@@ -270,6 +279,7 @@ private fun ItemList(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { WeeklyReportCard(items) }
             items(items, key = { it.item.itemId }) { daily ->
                 ItemCard(daily = daily, onClick = { onItemClick(daily.item.itemId, daily.market) })
             }
@@ -350,6 +360,19 @@ private fun ItemCard(daily: ItemDaily, onClick: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
                     )
+                    val weekly = com.nonggaon.app.util.formatDayChange(point.weekRate, point.weekGap)
+                    if (weekly != null) {
+                        Text(
+                            text = "전주 대비 ${weekly.first}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (weekly.second) {
+                                1 -> UpRed
+                                -1 -> DownBlue
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                     // 사이즈(거래단위)별 가격: 단위가 2개 이상 거래된 경우만 한 줄에 나열
                     if (point.units.size > 1) {
                         Spacer(Modifier.height(6.dp))
@@ -397,6 +420,69 @@ private fun ItemCard(daily: ItemDaily, onClick: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** 이번 주(7일) 상승·하락 상위 품목 요약 (주간 리포트) */
+@Composable
+private fun WeeklyReportCard(items: List<ItemDaily>) {
+    val withWeek = items.filter { it.point.weekRate > 0.0 }
+    if (withWeek.size < 2) return
+    val sorted = withWeek.sortedByDescending { it.point.weekRate }
+    val ups = sorted.filter { it.point.weekRate >= 100.05 }.take(2)
+    val downs = sorted.reversed().filter { it.point.weekRate <= 99.95 }.take(2)
+    if (ups.isEmpty() && downs.isEmpty()) return
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                text = "이번 주 등락",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "최근 7일 대비 · ${sorted.first().market.displayName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            ups.forEach { daily -> WeeklyRow(daily, up = true) }
+            downs.forEach { daily -> WeeklyRow(daily, up = false) }
+        }
+    }
+}
+
+@Composable
+private fun WeeklyRow(daily: ItemDaily, up: Boolean) {
+    val pct = daily.point.weekRate - 100.0
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ItemVisual(itemId = daily.item.itemId, size = 26.dp)
+        Spacer(Modifier.size(8.dp))
+        Text(
+            text = daily.item.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${formatPrice(daily.point.avgPrice)}원",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.size(8.dp))
+        Text(
+            text = String.format(Locale.KOREA, "%+.1f%%", pct),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (up) UpRed else DownBlue,
+        )
     }
 }
 

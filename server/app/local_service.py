@@ -21,7 +21,7 @@ from .common import (
     public_points,
     today_kst,
 )
-from .items import ITEMS, ItemMaster
+from .items import NATIONAL_ITEMS, ItemMaster
 
 logger = logging.getLogger(__name__)
 
@@ -82,13 +82,13 @@ class LocalService:
     async def summary(self, date_str: str | None) -> dict:
         if not date_str:
             date_str = self.latest_date()
-        cache_key = f"local_summary|v2|{date_str}"
+        cache_key = f"local_summary|v3|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
 
         items_out = []
-        for item in ITEMS:
+        for item in NATIONAL_ITEMS:
             # 품목별로 거래일이 다를 수 있어 최대 7일 거슬러 품목 최신 거래일을 찾는다 (캐시만 조회)
             points: list[dict] = []
             found_date = date_str
@@ -130,6 +130,16 @@ class LocalService:
         ttl = PAST_TTL_SECONDS if items_out else EMPTY_TTL_SECONDS
         self._cache.set(cache_key, result, ttl)
         return result
+
+    def cached_latest_summary(self) -> dict | None:
+        """배치가 저장한 최근 요약 캐시만 조회한다 (상류 호출 없음, 시장 비교용)."""
+        today = today_kst()
+        for offset in range(8):
+            date_str = fmt(today - timedelta(days=offset))
+            cached = self._cache.get(f"local_summary|v3|{date_str}")
+            if isinstance(cached, dict) and cached.get("items"):
+                return cached
+        return None
 
     async def series(
         self, item: ItemMaster, start_date: str, end_date: str

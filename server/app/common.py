@@ -507,6 +507,78 @@ def with_unit_changes(
     return result
 
 
+def auction_breakdown(
+    rows: list[dict],
+    item_name: str,
+    grade_code: str,
+    corp_name: str,
+    unit_name: str,
+    top_n: int = 8,
+) -> dict:
+    """경매결과 원본 행을 산지(출하지)·품종·친환경 구분별로 집계한다.
+
+    grade_code가 ALL이 아니면 해당 등급(0~3), corp_name이 ALL이 아니면 해당 법인만 사용.
+    반환: {"totalQuantity": float, "origins": [...], "breeds": [...], "eco": [...]}
+    각 항목: name, avgPrice(수량 가중평균), maxPrice, lowPrice, quantity, share(%)
+    """
+    matched: list[tuple[str, str, str, float, float]] = []
+    for row in rows:
+        if str(row.get("RPTV_ITM_NM", "")).strip() != item_name:
+            continue
+        if str(row.get("UNIT_NM", "")).strip() != unit_name:
+            continue
+        grade = auction_grade(row.get("GRD_NM"))
+        if grade is None:
+            continue
+        if grade_code != ALL_GRADE_CODE and grade[0] != grade_code:
+            continue
+        corp = normalize_corp_name(row.get("CORP_NM"))
+        if corp is None:
+            continue
+        if corp_name not in ("", ALL_CORP_NAME) and corp != corp_name:
+            continue
+        qty = parse_price(row.get("DEAL_QTY"))
+        price = parse_price(row.get("GARK_PRCE"))
+        if qty <= 0 or price <= 0:
+            continue
+        origin = str(row.get("CORP_ORGN_NM", "")).strip() or "미상"
+        breed = str(row.get("CORP_VRTS_NM", "")).strip() or item_name
+        eco = str(row.get("INJUNG_GUBUN", "")).strip() or "미표기"
+        matched.append((origin, breed, eco, qty, price))
+
+    total_qty = sum(m[3] for m in matched)
+
+    def group(index: int) -> list[dict]:
+        buckets: dict[str, list[float]] = {}
+        for m in matched:
+            name = m[index]
+            acc = buckets.setdefault(name, [0.0, 0.0, m[4], m[4]])
+            acc[0] += m[3]
+            acc[1] += m[3] * m[4]
+            acc[2] = min(acc[2], m[4])
+            acc[3] = max(acc[3], m[4])
+        result = [
+            {
+                "name": name,
+                "avgPrice": round(acc[1] / acc[0], 1) if acc[0] else 0.0,
+                "maxPrice": acc[3],
+                "lowPrice": acc[2],
+                "quantity": round(acc[0], 1),
+                "share": round(acc[0] / total_qty * 100, 1) if total_qty else 0.0,
+            }
+            for name, acc in buckets.items()
+        ]
+        result.sort(key=lambda r: (-r["quantity"], r["name"]))
+        return result[:top_n]
+
+    return {
+        "totalQuantity": round(total_qty, 1),
+        "origins": group(0) if matched else [],
+        "breeds": group(1) if matched else [],
+        "eco": group(2) if matched else [],
+    }
+
+
 def trend_point(
     data: dict | None,
     unit_name: str,

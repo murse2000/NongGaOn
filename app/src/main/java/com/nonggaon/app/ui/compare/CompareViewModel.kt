@@ -2,6 +2,7 @@ package com.nonggaon.app.ui.compare
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nonggaon.app.data.model.CorpBreakdownResponse
 import com.nonggaon.app.data.model.CorpGradeUnit
 import com.nonggaon.app.data.model.CorpTrendResponse
 import com.nonggaon.app.data.model.CorpsResponse
@@ -25,7 +26,7 @@ data class CompareUiState(
     val selectedGrade: String = CompareViewModel.GRADE_ALL,
     /** 선택한 거래단위. 빈 값이면 응답의 대표(첫) 단위 */
     val selectedUnit: String = "",
-    /** 가격 추이를 볼 법인. [CompareViewModel.CORP_ALL]이면 등급 전체 평균(시장 평균) */
+    /** 가격 추이·낙찰 상세를 볼 법인. [CompareViewModel.CORP_ALL]이면 등급 전체 평균(시장 평균) */
     val selectedCorp: String = CompareViewModel.CORP_ALL,
     val trendDays: Int = CompareViewModel.TREND_DAYS_SHORT,
     val loading: Boolean = true,
@@ -33,6 +34,9 @@ data class CompareUiState(
     val trend: CorpTrendResponse? = null,
     val trendLoading: Boolean = false,
     val trendError: String? = null,
+    val breakdown: CorpBreakdownResponse? = null,
+    val breakdownLoading: Boolean = false,
+    val breakdownError: String? = null,
     val error: String? = null,
 )
 
@@ -56,6 +60,10 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
     /** 가격 추이 로드. 등급/단위/법인/기간이 바뀌면 취소하고 토큰으로 늦은 응답을 무시한다. */
     private var trendJob: Job? = null
     private var trendToken = 0
+
+    /** 낙찰 상세(산지·품종·친환경) 로드. */
+    private var breakdownJob: Job? = null
+    private var breakdownToken = 0
 
     init {
         load()
@@ -87,7 +95,7 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
         load()
     }
 
-    /** 등급 칩 선택. 전체가 아니면 해당 등급의 가격 추이를 불러온다. */
+    /** 등급 칩 선택. 전체가 아니면 해당 등급의 가격 추이·낙찰 상세를 불러온다. */
     fun selectGrade(gradeCode: String) {
         if (gradeCode == _state.value.selectedGrade) return
         _state.value = _state.value.copy(
@@ -97,15 +105,20 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
             trend = null,
             trendLoading = false,
             trendError = null,
+            breakdown = null,
+            breakdownLoading = false,
+            breakdownError = null,
         )
         if (gradeCode == GRADE_ALL) {
             cancelTrend()
+            cancelBreakdown()
         } else {
             loadTrend()
+            loadBreakdown()
         }
     }
 
-    /** 거래단위 칩 선택. 등급을 보고 있으면 그 단위 기준 추이를 다시 불러온다. */
+    /** 거래단위 칩 선택. 등급을 보고 있으면 그 단위 기준 추이·상세를 다시 불러온다. */
     fun selectUnit(unitName: String) {
         if (unitName == _state.value.selectedUnit) return
         _state.value = _state.value.copy(
@@ -113,11 +126,17 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
             trend = null,
             trendLoading = false,
             trendError = null,
+            breakdown = null,
+            breakdownLoading = false,
+            breakdownError = null,
         )
-        if (_state.value.selectedGrade != GRADE_ALL) loadTrend()
+        if (_state.value.selectedGrade != GRADE_ALL) {
+            loadTrend()
+            loadBreakdown()
+        }
     }
 
-    /** 추이 차트 법인 선택 (CORP_ALL = 시장 평균). */
+    /** 추이 차트·낙찰 상세 법인 선택 (CORP_ALL = 시장 평균). */
     fun selectCorp(corpName: String) {
         if (corpName == _state.value.selectedCorp) return
         _state.value = _state.value.copy(
@@ -125,11 +144,17 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
             trend = null,
             trendLoading = false,
             trendError = null,
+            breakdown = null,
+            breakdownLoading = false,
+            breakdownError = null,
         )
-        if (_state.value.selectedGrade != GRADE_ALL) loadTrend()
+        if (_state.value.selectedGrade != GRADE_ALL) {
+            loadTrend()
+            loadBreakdown()
+        }
     }
 
-    /** 추이 기간 선택 (7일/30일). */
+    /** 추이 기간 선택 (7일/30일). 낙찰 상세는 기간과 무관하므로 유지한다. */
     fun selectTrendDays(days: Int) {
         if (days == _state.value.trendDays) return
         _state.value = _state.value.copy(
@@ -147,6 +172,7 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
         val current = _state.value
         loadJob?.cancel()
         cancelTrend()
+        cancelBreakdown()
         _state.value = current.copy(
             loading = true,
             error = null,
@@ -156,6 +182,9 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
             trend = null,
             trendLoading = false,
             trendError = null,
+            breakdown = null,
+            breakdownLoading = false,
+            breakdownError = null,
         )
         loadJob = viewModelScope.launch {
             try {
@@ -178,6 +207,15 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
         trendToken++
     }
 
+    private fun cancelBreakdown() {
+        breakdownJob?.cancel()
+        breakdownJob = null
+        breakdownToken++
+    }
+
+    private fun selectedUnitName(corps: CorpsResponse, selectedUnit: String): String =
+        resolveGradeUnit(corps, selectedUnit)?.unitName.orEmpty()
+
     private fun loadTrend() {
         val current = _state.value
         val corps = current.corps
@@ -187,7 +225,7 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
             _state.value = _state.value.copy(trendLoading = false)
             return
         }
-        val unit = resolveGradeUnit(corps, current.selectedUnit)?.unitName.orEmpty()
+        val unit = selectedUnitName(corps, current.selectedUnit)
         val corp = current.selectedCorp
         val days = current.trendDays
         val market = current.market
@@ -212,6 +250,45 @@ class CompareViewModel(private val repository: PriceRepository) : ViewModel() {
                     trendLoading = false,
                     trend = null,
                     trendError = e.message ?: "가격 추이를 불러오지 못했습니다",
+                )
+            }
+        }
+    }
+
+    private fun loadBreakdown() {
+        val current = _state.value
+        val corps = current.corps
+        val gradeCode = current.selectedGrade
+        if (gradeCode == GRADE_ALL || corps == null) {
+            cancelBreakdown()
+            _state.value = _state.value.copy(breakdownLoading = false)
+            return
+        }
+        val unit = selectedUnitName(corps, current.selectedUnit)
+        val corp = current.selectedCorp
+        val market = current.market
+        val item = current.selectedItem
+        val date = corps.date
+        breakdownJob?.cancel()
+        val token = ++breakdownToken
+        _state.value = current.copy(breakdownLoading = true, breakdownError = null)
+        breakdownJob = viewModelScope.launch {
+            try {
+                val result = repository.corpBreakdown(market, item, corp, gradeCode, unit, date)
+                if (token != breakdownToken) return@launch
+                _state.value = _state.value.copy(
+                    breakdownLoading = false,
+                    breakdown = result.data,
+                    breakdownError = null,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (token != breakdownToken) return@launch
+                _state.value = _state.value.copy(
+                    breakdownLoading = false,
+                    breakdown = null,
+                    breakdownError = e.message ?: "낙찰 상세를 불러오지 못했습니다",
                 )
             }
         }

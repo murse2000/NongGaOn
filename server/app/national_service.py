@@ -20,7 +20,7 @@ from .common import (
     ttl_for,
 )
 from .garak_client import GarakBixError
-from .items import ITEMS, ItemMaster
+from .items import NATIONAL_ITEMS, ItemMaster
 
 logger = logging.getLogger(__name__)
 
@@ -114,13 +114,13 @@ class NationalService:
     async def summary(self, market: str, date_str: str | None) -> dict:
         if not date_str:
             date_str = await self.latest_trade_date(market)
-        cache_key = f"national_summary|v3|{market}|{date_str}"
+        cache_key = f"national_summary|v4|{market}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
 
         items_out = []
-        for item in ITEMS:
+        for item in NATIONAL_ITEMS:
             # 품목별로 거래일이 다를 수 있어 최대 7일 거슬러 품목 최신 거래일을 찾는다
             points: list[dict] = []
             found_date = date_str
@@ -166,6 +166,16 @@ class NationalService:
         ttl = ttl_for(date_str, latest) if items_out else EMPTY_TTL_SECONDS
         self._cache.set(cache_key, result, ttl)
         return result
+
+    def cached_latest_summary(self, market: str) -> dict | None:
+        """배치가 저장한 최근 요약 캐시만 조회한다 (상류 호출 없음, 시장 비교용)."""
+        today = today_kst()
+        for offset in range(8):
+            date_str = fmt(today - timedelta(days=offset))
+            cached = self._cache.get(f"national_summary|v4|{market}|{date_str}")
+            if isinstance(cached, dict) and cached.get("items"):
+                return cached
+        return None
 
     async def series(
         self, market: str, item: ItemMaster, start_date: str, end_date: str

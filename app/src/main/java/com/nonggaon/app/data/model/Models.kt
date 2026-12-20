@@ -58,6 +58,14 @@ val DEFAULT_ITEMS = listOf(
     ItemMaster("potato", "감자", "20kg 상자"),
     ItemMaster("cabbage", "양배추", "8kg 상자"),
     ItemMaster("garlic", "마늘", "5kg 망"),
+    ItemMaster("strawberry", "딸기", "2kg 상자"),
+    ItemMaster("mandarin", "감귤", "5kg 상자"),
+    ItemMaster("cucumber", "오이", "10kg 상자"),
+    ItemMaster("perilla_leaf", "깻잎", "4kg 상자"),
+    ItemMaster("spinach", "시금치", "4kg 상자"),
+    ItemMaster("tomato", "토마토", "5kg 상자"),
+    ItemMaster("green_onion", "대파", "10kg 단"),
+    ItemMaster("apple", "사과", "10kg 상자"),
 )
 
 /** 일자별 가격 1행 (서버 /prices, /summary 공용) */
@@ -163,6 +171,32 @@ data class CorpTrendResponse(
     val points: List<CorpTrendPoint> = emptyList(),
 )
 
+/** 낙찰 상세(산지·품종·친환경) 그룹 항목 */
+data class CorpBreakdownEntry(
+    val name: String = "",
+    val avgPrice: Double = 0.0,
+    val maxPrice: Double = 0.0,
+    val lowPrice: Double = 0.0,
+    val quantity: Double = 0.0,
+    /** 전체 물량 중 비중(%) */
+    val share: Double = 0.0,
+)
+
+data class CorpBreakdownResponse(
+    val market: String = "GARAK",
+    val itemId: String = "",
+    val date: String = "",
+    val corpName: String = "ALL",
+    val gradeCode: String = "0",
+    val gradeName: String = "",
+    val gradeLabel: String = "",
+    val unitName: String = "",
+    val totalQuantity: Double = 0.0,
+    val origins: List<CorpBreakdownEntry> = emptyList(),
+    val breeds: List<CorpBreakdownEntry> = emptyList(),
+    val eco: List<CorpBreakdownEntry> = emptyList(),
+)
+
 data class CorpsResponse(
     val market: String = "GARAK",
     val itemId: String = "",
@@ -181,6 +215,22 @@ data class CorpsResponse(
     val gradeUnit: String = "",
     /** 등급 기준 출처 안내 */
     val gradeSource: String = "",
+)
+
+/** 전국 시장 가격 비교 (품목별) */
+data class MarketCompareItem(
+    val code: String = "",
+    val name: String = "",
+    val source: String = "",
+    val avgPrice: Double = 0.0,
+    val dayRate: Double = 0.0,
+    val date: String = "",
+)
+
+data class MarketCompareResponse(
+    val itemId: String = "",
+    val itemName: String = "",
+    val markets: List<MarketCompareItem> = emptyList(),
 )
 
 data class ServerMeta(

@@ -24,8 +24,12 @@ import androidx.navigation.navArgument
 import com.nonggaon.app.R
 import com.nonggaon.app.data.model.Market
 import com.nonggaon.app.di.AppContainer
+import com.nonggaon.app.ui.alerts.AlertsScreen
+import com.nonggaon.app.ui.alerts.AlertsViewModel
 import com.nonggaon.app.ui.compare.CompareScreen
 import com.nonggaon.app.ui.compare.CompareViewModel
+import com.nonggaon.app.ui.compare.MarketCompareScreen
+import com.nonggaon.app.ui.compare.MarketCompareViewModel
 import com.nonggaon.app.ui.detail.DetailScreen
 import com.nonggaon.app.ui.detail.DetailViewModel
 import com.nonggaon.app.ui.home.HomeScreen
@@ -38,6 +42,8 @@ object Routes {
     const val COMPARE = "compare"
     const val LINKS = "links"
     const val SETTINGS = "settings"
+    const val ALERTS = "alerts"
+    const val MARKET_COMPARE = "market-compare"
     const val DETAIL = "detail/{market}/{itemId}"
 
     fun detail(market: Market, itemId: String) = "detail/${market.code}/$itemId"
@@ -111,6 +117,7 @@ fun NongGaOnNav(
                     onItemClick = { itemId, market ->
                         navController.navigate(Routes.detail(market, itemId))
                     },
+                    onOpenMarketCompare = { navController.navigate(Routes.MARKET_COMPARE) },
                 )
             }
 
@@ -118,7 +125,26 @@ fun NongGaOnNav(
                 val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<CompareViewModel> {
                     CompareViewModel(container.repository)
                 }
-                CompareScreen(viewModel = viewModel)
+                CompareScreen(
+                    viewModel = viewModel,
+                    onOpenAlerts = { navController.navigate(Routes.ALERTS) },
+                )
+            }
+
+            composable(Routes.ALERTS) {
+                val app = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                    as android.app.Application
+                val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<AlertsViewModel> {
+                    AlertsViewModel(app, container.repository, container.preferences)
+                }
+                AlertsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+            }
+
+            composable(Routes.MARKET_COMPARE) {
+                val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<MarketCompareViewModel> {
+                    MarketCompareViewModel(container.repository)
+                }
+                MarketCompareScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
             }
 
             composable(Routes.LINKS) {

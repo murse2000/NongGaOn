@@ -17,6 +17,16 @@ private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd"
 fun formatPrice(value: Double): String =
     if (value <= 0.0) "-" else PRICE_FORMAT.format(value.toLong())
 
+/** 물량 점유율 표기: part/total → "41.5%" (데이터 없으면 "-") */
+fun formatSharePercent(part: Double, total: Double): String {
+    if (part <= 0.0 || total <= 0.0) return "-"
+    return String.format(Locale.KOREA, "%.1f%%", part / total * 100.0)
+}
+
+/** 이미 백분율(%)로 계산된 값 표기: 41.5 → "41.5%" */
+fun formatPercentValue(value: Double): String =
+    if (value <= 0.0) "-" else String.format(Locale.KOREA, "%.1f%%", value)
+
 /** 거래량 등 수량 표기 (정수면 정수, 소수면 소수 1자리) */
 fun formatQuantity(value: Double): String {
     if (value <= 0.0) return "0"

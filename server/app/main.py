@@ -350,6 +350,110 @@ async def corps_trend(
         raise _upstream_error(exc) from exc
 
 
+@app.get("/api/v1/corps/breakdown")
+async def corps_breakdown(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    corp: str = Query("ALL"),
+    grade: str = Query("0"),
+    unit: str = Query(""),
+    date: str | None = Query(None),
+) -> dict:
+    """낙찰 상세: 산지(출하지)·품종·친환경 구분별 평균 경락가/물량."""
+    _check_market(market)
+    master = _item_or_404(item)
+    date = _date_or_400(date)
+    if grade not in ("0", "1", "2", "3", "ALL"):
+        raise HTTPException(status_code=400, detail="등급 코드는 0~3 또는 ALL 입니다")
+    if market == LOCAL_MARKET or _is_national(market):
+        return {
+            "market": market,
+            "itemId": item,
+            "date": date or "",
+            "corpName": corp,
+            "gradeCode": grade,
+            "gradeName": "",
+            "gradeLabel": "",
+            "unitName": unit,
+            "totalQuantity": 0.0,
+            "origins": [],
+            "breeds": [],
+            "eco": [],
+        }
+    try:
+        date_str = date or await bix.latest_trade_date(market)
+        return await bix.corp_breakdown(market, master, corp, grade, unit, date_str)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+
+
+@app.get("/api/v1/market-compare")
+async def market_compare(item: str = Query(...)) -> dict:
+    """품목별 가락·강서(도매법인 평균)와 전국 공영도매시장·산지공판장 평균가 비교."""
+    master = _item_or_404(item)
+    markets: list[dict] = []
+
+    def _pick(summary: dict) -> dict | None:
+        return next((i for i in summary.get("items", []) if i.get("itemId") == item), None)
+
+    for code, name in (("GARAK", "가락시장"), ("GANGSEO", "강서시장")):
+        try:
+            summary = bix.cached_summary(code)
+            rep = _pick(summary) if summary else None
+            if summary and rep and rep.get("avgPrice", 0) > 0:
+                markets.append(
+                    {
+                        "code": code,
+                        "name": name,
+                        "source": "BIX5 도매법인 평균",
+                        "avgPrice": rep["avgPrice"],
+                        "dayRate": rep.get("dayRate", 0.0),
+                        "date": summary.get("date", ""),
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("시장 비교 조회 실패 %s: %s", code, exc)
+
+    # 전국 시장·산지공판장은 배치가 저장한 요약 캐시만 사용한다 (상류 호출 없음)
+    for code, (_whsal, name) in ALL_MARKET_CODES.items():
+        try:
+            summary = national.cached_latest_summary(code)
+            rep = _pick(summary) if summary else None
+            if summary and rep and rep.get("avgPrice", 0) > 0:
+                markets.append(
+                    {
+                        "code": code,
+                        "name": name,
+                        "source": "aT 도매유통정보",
+                        "avgPrice": rep["avgPrice"],
+                        "dayRate": rep.get("dayRate", 0.0),
+                        "date": summary.get("date", ""),
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("시장 비교 조회 실패 %s: %s", code, exc)
+
+    try:
+        summary = local.cached_latest_summary()
+        rep = _pick(summary) if summary else None
+        if summary and rep and rep.get("avgPrice", 0) > 0:
+            markets.append(
+                {
+                    "code": LOCAL_MARKET,
+                    "name": "산지공판장",
+                    "source": "aT 산지공판장",
+                    "avgPrice": rep["avgPrice"],
+                    "dayRate": rep.get("dayRate", 0.0),
+                    "date": summary.get("date", ""),
+                }
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("시장 비교 조회 실패 %s: %s", LOCAL_MARKET, exc)
+
+    markets.sort(key=lambda m: (-m["avgPrice"], m["name"]))
+    return {"itemId": item, "itemName": master.name, "markets": markets}
+
+
 @app.get("/api/v1/auctions")
 async def auctions(
     market: str = Query("GARAK"),

@@ -3,9 +3,11 @@ package com.nonggaon.app.data.remote
 import com.google.gson.Gson
 import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.model.AuctionsResponse
+import com.nonggaon.app.data.model.CorpBreakdownResponse
 import com.nonggaon.app.data.model.CorpTrendResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
+import com.nonggaon.app.data.model.MarketCompareResponse
 import com.nonggaon.app.data.model.MarketsResponse
 import com.nonggaon.app.data.model.PricesResponse
 import com.nonggaon.app.data.model.ServerMeta
@@ -78,7 +80,29 @@ class NongGaonApi(
         )
     }
 
+    /** 낙찰 상세: 산지(출하지)·품종·친환경 구분별 평균가/물량 */
+    suspend fun corpBreakdown(
+        market: String,
+        itemId: String,
+        corp: String,
+        grade: String,
+        unit: String,
+        date: String? = null,
+    ): CorpBreakdownResponse {
+        val corpParam = java.net.URLEncoder.encode(corp, "UTF-8")
+        val unitParam = java.net.URLEncoder.encode(unit, "UTF-8")
+        val dateParam = if (date != null) "&date=$date" else ""
+        return get(
+            "api/v1/corps/breakdown?market=$market&item=$itemId&corp=$corpParam&grade=$grade&unit=$unitParam$dateParam",
+            CorpBreakdownResponse::class.java,
+        )
+    }
+
     suspend fun sources(): SourcesResponse = get("api/v1/sources", SourcesResponse::class.java)
+
+    /** 가락·강서(도매법인 평균)와 전국 시장·산지공판장 가격 비교 */
+    suspend fun marketCompare(itemId: String): MarketCompareResponse =
+        get("api/v1/market-compare?item=$itemId", MarketCompareResponse::class.java)
 
     /** 지원 도매시장 목록 (서버가 정본) */
     suspend fun markets(): MarketsResponse = get("api/v1/markets", MarketsResponse::class.java)

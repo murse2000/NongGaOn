@@ -1,6 +1,8 @@
 package com.nonggaon.app.ui.compare
 
+import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,27 +26,36 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nonggaon.app.data.model.CorpBreakdownEntry
 import com.nonggaon.app.data.model.CorpGrade
+import com.nonggaon.app.data.model.CorpGradeUnit
 import com.nonggaon.app.data.model.CorpPrice
 import com.nonggaon.app.data.model.DEFAULT_ITEMS
 import com.nonggaon.app.ui.components.ChangeBadge
 import com.nonggaon.app.ui.components.PriceChart
 import com.nonggaon.app.ui.theme.LeafGreen
 import com.nonggaon.app.util.formatKoreanDate
+import com.nonggaon.app.util.formatPercentValue
 import com.nonggaon.app.util.formatPrice
 import com.nonggaon.app.util.formatQuantity
+import com.nonggaon.app.util.formatSharePercent
 
 @Composable
-fun CompareScreen(viewModel: CompareViewModel) {
+fun CompareScreen(viewModel: CompareViewModel, onOpenAlerts: () -> Unit = {}) {
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
     val corps = state.corps
     val gradeUnit = corps?.let { resolveGradeUnit(it, state.selectedUnit) }
     val grades = gradeUnit?.grades.orEmpty()
@@ -64,7 +75,7 @@ fun CompareScreen(viewModel: CompareViewModel) {
             color = MaterialTheme.colorScheme.onBackground,
         )
         Text(
-            text = "도매법인(청과)별 품목·등급 가격 비교 및 추이",
+            text = "도매법인(청과)별 품목·등급 가격 비교, 추이 및 낙찰 분석",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp),
@@ -140,15 +151,56 @@ fun CompareScreen(viewModel: CompareViewModel) {
                 }
             }
             corps != null -> {
-                Text(
-                    text = "${corps.itemName} · ${formatKoreanDate(corps.date)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${corps.itemName} · ${formatKoreanDate(corps.date)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onOpenAlerts,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 8.dp,
+                            vertical = 4.dp,
+                        ),
+                    ) {
+                        Text("알림")
+                    }
+                    TextButton(
+                        onClick = {
+                            val unitName = gradeUnit?.unitName.orEmpty()
+                            val csv = CompareCsv.build(
+                                marketName = state.market.displayName,
+                                corps = corps,
+                                grade = selectedGrade,
+                                unitName = unitName,
+                            )
+                            val fileName = "농가온_${state.market.displayName}_" +
+                                "${corps.itemName.trim().replace(" ", "_")}_" +
+                                "${selectedGrade?.gradeName ?: "전체"}_${corps.date}.csv"
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, fileName)
+                                putExtra(Intent.EXTRA_TITLE, fileName)
+                                putExtra(Intent.EXTRA_TEXT, csv)
+                            }
+                            context.startActivity(Intent.createChooser(send, "시세 공유 (CSV)"))
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            horizontal = 8.dp,
+                            vertical = 4.dp,
+                        ),
+                    ) {
+                        Text("CSV 공유")
+                    }
+                }
 
                 // 등급 선택: 전체(법인별 전체 평균) / 특·상·보통·하(경매결과 출하자 등급)
                 if (grades.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(2.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -217,12 +269,27 @@ fun CompareScreen(viewModel: CompareViewModel) {
                     CorpListCard(
                         active = active,
                         showDetails = false,
+                        totalQuantity = 0.0,
                         emptyText = if (grades.isNotEmpty()) {
                             "전체 평균 데이터가 없습니다. 등급 칩에서 등급을 선택해 확인해 보세요."
                         } else {
                             "해당 기준일의 법인별 거래 데이터가 없습니다."
                         },
                     )
+
+                    if (gradeUnit != null && grades.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        SectionHeading(
+                            title = "등급 분포",
+                            subtitle = "${gradeUnit.unitName} 기준 · 등급을 탭하면 등급별 상세를 볼 수 있습니다",
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        GradeDistributionCard(
+                            unit = gradeUnit,
+                            selectedGradeCode = null,
+                            onSelectGrade = { viewModel.selectGrade(it) },
+                        )
+                    }
                 } else {
                     // 등급별 평균 (경매결과의 출하자 부여 등급, 거래단위별 거래량 가중평균)
                     val unitName = gradeUnit?.unitName.orEmpty()
@@ -273,10 +340,25 @@ fun CompareScreen(viewModel: CompareViewModel) {
                     CorpListCard(
                         active = active,
                         showDetails = true,
+                        totalQuantity = selectedGrade.quantity,
                         emptyText = "해당 등급(${selectedGrade.gradeName})의 거래 데이터가 없습니다.",
                     )
 
-                    // 법인·등급·단위 가격 추이 (7일/30일)
+                    if (gradeUnit != null) {
+                        Spacer(Modifier.height(14.dp))
+                        SectionHeading(
+                            title = "등급 분포",
+                            subtitle = "${gradeUnit.unitName} 기준 · 등급을 탭하면 전환",
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        GradeDistributionCard(
+                            unit = gradeUnit,
+                            selectedGradeCode = selectedGrade.gradeCode,
+                            onSelectGrade = { viewModel.selectGrade(it) },
+                        )
+                    }
+
+                    // 법인·등급·단위 가격 추이 (7일/30일) + 법인 선택
                     Spacer(Modifier.height(14.dp))
                     TrendCard(
                         state = state,
@@ -285,6 +367,10 @@ fun CompareScreen(viewModel: CompareViewModel) {
                         onSelectCorp = { viewModel.selectCorp(it) },
                         onSelectDays = { viewModel.selectTrendDays(it) },
                     )
+
+                    // 낙찰 상세: 산지(출하지)·품종·친환경 구분 (선택 법인 기준)
+                    Spacer(Modifier.height(14.dp))
+                    BreakdownCard(state = state, grade = selectedGrade)
                 }
             }
         }
@@ -309,6 +395,127 @@ fun CompareScreen(viewModel: CompareViewModel) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 등급별 평균가·전일 대비·물량 비중 요약 카드. 행을 탭하면 해당 등급으로 전환. */
+@Composable
+private fun GradeDistributionCard(
+    unit: CorpGradeUnit,
+    selectedGradeCode: String?,
+    onSelectGrade: (String) -> Unit,
+) {
+    val totalQty = unit.grades.sumOf { it.quantity }
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            unit.grades.forEachIndexed { index, grade ->
+                val selected = grade.gradeCode == selectedGradeCode
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .clickable { onSelectGrade(grade.gradeCode) }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = grade.gradeName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = grade.gradeLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (grade.dayRate > 0) {
+                            ChangeBadge(
+                                dayRate = grade.dayRate,
+                                dayGap = grade.dayGap,
+                                compact = true,
+                            )
+                            Spacer(Modifier.size(6.dp))
+                        }
+                        Text(
+                            text = if (grade.avgPrice > 0) "${formatPrice(grade.avgPrice)}원" else "-",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            val fraction = if (totalQty > 0) {
+                                (grade.quantity / totalQty).toFloat().coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            if (fraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(LeafGreen),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            text = "물량 ${formatSharePercent(grade.quantity, totalQty)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (index < unit.grades.lastIndex) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -446,10 +653,141 @@ private fun TrendCard(
     }
 }
 
+/** 낙찰 상세: 선택한 법인(또는 시장 평균)·등급·단위의 산지·품종·친환경 구분별 집계 */
+@Composable
+private fun BreakdownCard(state: CompareUiState, grade: CorpGrade) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "낙찰 상세",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (state.breakdownLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    val unitName = state.breakdown?.unitName.orEmpty()
+                    if (unitName.isNotBlank()) {
+                        Text(
+                            text = "$unitName 기준",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            val breakdown = state.breakdown
+            when {
+                state.breakdownLoading && breakdown == null -> {
+                    Box(
+                        Modifier.fillMaxWidth().height(100.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                state.breakdownError != null && breakdown == null -> {
+                    Text(
+                        text = "낙찰 상세를 불러오지 못했습니다",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                breakdown != null -> {
+                    val corpLabel = if (breakdown.corpName == CompareViewModel.CORP_ALL) {
+                        "시장 평균"
+                    } else {
+                        breakdown.corpName
+                    }
+                    Text(
+                        text = "$corpLabel · ${grade.gradeLabel} · 총 물량 ${formatQuantity(breakdown.totalQuantity)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    if (breakdown.origins.isEmpty() && breakdown.breeds.isEmpty() && breakdown.eco.isEmpty()) {
+                        Text(
+                            text = "선택한 조건의 낙찰 상세 데이터가 없습니다.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        BreakdownSection("산지(출하지)", breakdown.origins)
+                        BreakdownSection("품종", breakdown.breeds)
+                        BreakdownSection("친환경 구분", breakdown.eco)
+                    }
+                }
+                else -> {
+                    Box(
+                        Modifier.fillMaxWidth().height(80.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreakdownSection(title: String, entries: List<CorpBreakdownEntry>) {
+    if (entries.isEmpty()) return
+    Spacer(Modifier.height(10.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Spacer(Modifier.height(2.dp))
+    entries.forEach { entry ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.size(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "${formatPrice(entry.avgPrice)}원",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "물량 ${formatQuantity(entry.quantity)} · ${formatPercentValue(entry.share)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun CorpListCard(
     active: List<CorpPrice>,
     showDetails: Boolean,
+    totalQuantity: Double,
     emptyText: String,
 ) {
     val maxAvg = active.maxOfOrNull { it.avgPrice } ?: 1.0
@@ -474,6 +812,7 @@ private fun CorpListCard(
                         maxPrice = corp.maxPrice,
                         lowPrice = corp.lowPrice,
                         quantity = if (showDetails) corp.quantity else 0.0,
+                        totalQuantity = if (showDetails) totalQuantity else 0.0,
                         dayRate = if (showDetails) corp.dayRate else 0.0,
                         dayGap = if (showDetails) corp.dayGap else 0.0,
                         ratio = (corp.avgPrice / maxAvg).toFloat().coerceIn(0f, 1f),
@@ -494,6 +833,7 @@ private fun CorpRow(
     maxPrice: Double,
     lowPrice: Double,
     quantity: Double,
+    totalQuantity: Double,
     dayRate: Double,
     dayGap: Double,
     ratio: Float,
@@ -542,7 +882,12 @@ private fun CorpRow(
         Text(
             text = buildString {
                 append("최고 ${formatPrice(maxPrice)} · 최저 ${formatPrice(lowPrice)}")
-                if (quantity > 0.0) append(" · 수량 ${formatQuantity(quantity)}")
+                if (quantity > 0.0) {
+                    append(" · 수량 ${formatQuantity(quantity)}")
+                    if (totalQuantity > 0.0) {
+                        append(" · 점유율 ${formatSharePercent(quantity, totalQuantity)}")
+                    }
+                }
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

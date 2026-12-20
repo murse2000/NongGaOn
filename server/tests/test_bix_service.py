@@ -7,6 +7,7 @@ from app.bix_service import BixService
 from app.cache import SqliteCache
 from app.common import (
     aggregate_auction_grades,
+    auction_breakdown,
     auction_grade,
     normalize_corp_name,
     trend_point,
@@ -577,6 +578,93 @@ class CorpTrendServiceTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["points"], [])
         self.assertEqual(result["unitName"], "20kg")
+
+
+class BreakdownTest(unittest.TestCase):
+    def _rows(self):
+        def row(corp, unit, grade, qty, price, origin, breed, eco, item="당근"):
+            r = _row(corp, unit, grade, qty, price, item=item)
+            r.update({"CORP_ORGN_NM": origin, "CORP_VRTS_NM": breed, "INJUNG_GUBUN": eco})
+            return r
+
+        return [
+            row("한국청과(주)", "10kg", "특(1등)", 100, 5000, "제주시", "당근(수입)", "일반"),
+            row("한국청과(주)", "10kg", "특(1등)", 50, 5600, "제주시", "당근(수입)", "일반"),
+            row("한국청과(주)", "10kg", "특(1등)", 50, 6200, "제주시", "당근(수입)", "GAP인증"),
+            row("서울청과(주)", "10kg", "특(1등)", 100, 4400, "평창군", "당근", "일반"),
+            row("한국청과(주)", "10kg", "상(2등)", 40, 4000, "평창군", "당근", "일반"),
+            row("한국청과(주)", "20kg", "특(1등)", 999, 47000, "평창군", "당근", "일반"),
+            row("한국청과(주)", "10kg", "9등(등외)", 100, 1000, "평창군", "당근", "일반"),
+            row("강동수산(주)", "10kg", "특(1등)", 100, 9999, "부산", "어류", "일반"),
+            row("한국청과(주)", "10kg", "특(1등)", 100, 5000, "제주시", "당근", "일반", item="빨간양배추"),
+        ]
+
+    def test_groups_origins_breeds_eco_by_quantity(self):
+        data = auction_breakdown(self._rows(), "당근", "0", "ALL", "10kg")
+        self.assertEqual(data["totalQuantity"], 300.0)
+        origins = {o["name"]: o for o in data["origins"]}
+        self.assertEqual(list(origins), ["제주시", "평창군"])
+        jeju = origins["제주시"]
+        self.assertEqual(jeju["quantity"], 200.0)
+        self.assertEqual(jeju["avgPrice"], round((100 * 5000 + 50 * 5600 + 50 * 6200) / 200, 1))
+        self.assertEqual(jeju["maxPrice"], 6200.0)
+        self.assertEqual(jeju["lowPrice"], 5000.0)
+        self.assertEqual(jeju["share"], 66.7)
+        breeds = {b["name"]: b for b in data["breeds"]}
+        self.assertEqual(list(breeds), ["당근(수입)", "당근"])
+        self.assertEqual(breeds["당근(수입)"]["share"], 66.7)
+        eco = {e["name"]: e for e in data["eco"]}
+        self.assertEqual(eco["일반"]["quantity"], 250.0)
+        self.assertEqual(eco["GAP인증"]["avgPrice"], 6200.0)
+        self.assertEqual(eco["GAP인증"]["share"], 16.7)
+
+    def test_filters_grade_corp_unit(self):
+        by_corp = auction_breakdown(self._rows(), "당근", "0", "서울청과", "10kg")
+        self.assertEqual(by_corp["totalQuantity"], 100.0)
+        self.assertEqual([o["name"] for o in by_corp["origins"]], ["평창군"])
+        sang = auction_breakdown(self._rows(), "당근", "1", "ALL", "10kg")
+        self.assertEqual(sang["totalQuantity"], 40.0)
+        self.assertEqual(sang["origins"][0]["avgPrice"], 4000.0)
+        none = auction_breakdown(self._rows(), "당근", "3", "ALL", "10kg")
+        self.assertEqual(none, {"totalQuantity": 0.0, "origins": [], "breeds": [], "eco": []})
+        big = auction_breakdown(self._rows(), "당근", "0", "ALL", "20kg")
+        self.assertEqual(big["totalQuantity"], 999.0)
+
+
+class CorpBreakdownServiceTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._cache = SqliteCache(self._tmp.name + "/cache.db")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    async def test_breakdown_resolves_default_unit_and_caches_raw_rows(self):
+        rows = BreakdownTest()._rows()
+        client = FakeBixClient(auction_rows={"20261219": rows})
+        svc = BixService(client, self._cache, None)
+        result = await svc.corp_breakdown(
+            "GARAK", ITEM_MAP["carrot"], "ALL", "0", "", "20261219"
+        )
+        # 10kg(300) vs 20kg(999) → 대표 단위는 20kg
+        self.assertEqual(result["unitName"], "20kg")
+        self.assertEqual(result["totalQuantity"], 999.0)
+        self.assertEqual(result["gradeName"], "특")
+        self.assertEqual(result["corpName"], "ALL")
+
+        ten = await svc.corp_breakdown(
+            "GARAK", ITEM_MAP["carrot"], "한국청과", "0", "10kg", "20261219"
+        )
+        self.assertEqual(ten["unitName"], "10kg")
+        self.assertEqual(ten["totalQuantity"], 200.0)
+        self.assertEqual([o["name"] for o in ten["origins"]], ["제주시"])
+
+        all_grade = await svc.corp_breakdown(
+            "GARAK", ITEM_MAP["carrot"], "ALL", "ALL", "10kg", "20261219"
+        )
+        self.assertEqual(all_grade["gradeName"], "전체")
+        self.assertEqual(all_grade["totalQuantity"], 340.0)
+        self.assertEqual(client.auction_dates, ["20261219"])
 
 
 if __name__ == "__main__":

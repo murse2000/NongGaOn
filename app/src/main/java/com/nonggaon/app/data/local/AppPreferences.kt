@@ -3,7 +3,10 @@ package com.nonggaon.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.nonggaon.app.BuildConfig
+import com.nonggaon.app.data.alert.PriceAlertRule
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +68,38 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_MARKETS_JSON, "") ?: ""
         set(value) = prefs.edit { putString(KEY_MARKETS_JSON, value) }
 
+    private val _alertRules = MutableStateFlow(readAlertRules())
+    /** 가격 알림 규칙 변경을 알림 화면에 즉시 반영하기 위한 흐름 */
+    val alertRulesFlow: StateFlow<List<PriceAlertRule>> = _alertRules.asStateFlow()
+
+    /** 가격 알림 규칙 목록 (JSON 직렬화 저장) */
+    var alertRules: List<PriceAlertRule>
+        get() = _alertRules.value
+        set(value) {
+            prefs.edit { putString(KEY_ALERT_RULES, Gson().toJson(value)) }
+            _alertRules.value = value
+        }
+
+    private fun readAlertRules(): List<PriceAlertRule> {
+        val json = prefs.getString(KEY_ALERT_RULES, "") ?: ""
+        if (json.isBlank()) return emptyList()
+        return try {
+            val type = object : TypeToken<List<PriceAlertRule>>() {}.type
+            Gson().fromJson<List<PriceAlertRule>>(json, type) ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** 마지막 알림 발송 날짜(yyyyMMdd)와 같은 날 이미 알림한 규칙 ID 목록 */
+    var alertNotifiedDay: String
+        get() = prefs.getString(KEY_ALERT_NOTIFIED_DAY, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_ALERT_NOTIFIED_DAY, value) }
+
+    var alertNotifiedIds: String
+        get() = prefs.getString(KEY_ALERT_NOTIFIED_IDS, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_ALERT_NOTIFIED_IDS, value) }
+
     /** 사용자가 본 릴리즈 태그 (다시 묻지 않기) */
     var dismissedReleaseTag: String
         get() = prefs.getString(KEY_DISMISSED_TAG, "") ?: ""
@@ -80,6 +115,9 @@ class AppPreferences(context: Context) {
         private const val KEY_LAST_GOOD_URL = "last_good_server_url"
         private const val KEY_MARKETS_JSON = "markets_json"
         private const val KEY_VISIBLE_MARKETS = "visible_market_codes"
+        private const val KEY_ALERT_RULES = "alert_rules_json"
+        private const val KEY_ALERT_NOTIFIED_DAY = "alert_notified_day"
+        private const val KEY_ALERT_NOTIFIED_IDS = "alert_notified_ids"
 
         private fun parseMarketCodes(csv: String?): Set<String> =
             csv.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()

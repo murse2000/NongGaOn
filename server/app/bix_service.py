@@ -12,10 +12,12 @@ from .cache import SqliteCache
 from .common import (
     ALL_CORP_NAME,
     ALL_GRADE_CODE,
+    AUCTION_GRADE_LABELS,
     AUCTION_GRADE_NAMES,
     EMPTY_TTL_SECONDS,
     FRESH_TTL_SECONDS,
     aggregate_auction_grades,
+    auction_breakdown,
     fmt,
     hint_kg,
     normalize_point,
@@ -98,9 +100,17 @@ class BixService:
             rows = await self._client.search_breeds(
                 item.name, std_date or fmt(today_kst()), mrkt_div=market_code
             )
-            exact = [r for r in rows if str(r.get("itmNm", "")) == item.name]
+            # '호박 고구마'·'방울토마토'처럼 검색어가 다른 대표품목에도 걸리는 경우를
+            # 대비해 rptvItmCd가 품목 마스터와 일치하는 행만 우선 사용한다.
+            in_item = [
+                r
+                for r in rows
+                if str(r.get("rptvItmCd", "")) == item.rptv_itm_cd
+            ]
+            candidates = in_item or rows
+            exact = [r for r in candidates if str(r.get("itmNm", "")) == item.name]
             # '깐마늘' 같은 가공품 품종은 대표 품종에서 제외한다
-            non_processed = [r for r in rows if "깐" not in str(r.get("itmNm", ""))]
+            non_processed = [r for r in candidates if "깐" not in str(r.get("itmNm", ""))]
             chosen = exact[0] if exact else (non_processed[0] if non_processed else None)
             if chosen:
                 itm_cd = str(chosen.get("itmCd") or itm_cd)
@@ -196,7 +206,7 @@ class BixService:
     async def summary(self, market: str, date_str: str | None) -> dict:
         if not date_str:
             date_str = await self.latest_trade_date(market)
-        cache_key = f"summary|v3|{market}|{date_str}"
+        cache_key = f"summary|v4|{market}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -233,6 +243,16 @@ class BixService:
         ttl = ttl_for(date_str, latest) if items_out else EMPTY_TTL_SECONDS
         self._cache.set(cache_key, result, ttl)
         return result
+
+    def cached_summary(self, market: str) -> dict | None:
+        """배치가 저장한 최근 요약 캐시만 조회한다 (상류 호출 없음, 시장 비교용)."""
+        today = today_kst()
+        for offset in range(8):
+            date_str = fmt(today - timedelta(days=offset))
+            cached = self._cache.get(f"summary|v4|{market}|{date_str}")
+            if isinstance(cached, dict) and cached.get("items"):
+                return cached
+        return None
 
     async def grades(self, market: str, item: ItemMaster, date_str: str) -> list[dict]:
         """기준일의 등급별(특/상/보통/하) 가격.
@@ -342,15 +362,11 @@ class BixService:
         self._cache.set(cache_key, result, ttl_for(date_str, latest))
         return result
 
-    async def _auction_grades_on(
+    async def _auction_rows_on(
         self, market: str, item: ItemMaster, date_str: str
-    ) -> dict:
-        """경매결과를 날짜별로 단위·등급·법인 집계해 캐시한다.
-
-        반환: aggregate_auction_grades() 결과
-        ({"unitName", "grades", "units": [{"unitName", "grades"}]})
-        """
-        cache_key = f"auction_grades|v1|{market}|{item.item_id}|{date_str}"
+    ) -> list[dict]:
+        """경매결과 원본 행을 날짜별로 캐시한다 (집계·낙찰 상세 공용)."""
+        cache_key = f"auction_rows|v1|{market}|{item.item_id}|{date_str}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[return-value]
@@ -365,6 +381,27 @@ class BixService:
                 "selectedDate": date_str,
             },
         )
+        latest: str | None = None
+        try:
+            latest = await self.latest_trade_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, rows, ttl_for(date_str, latest))
+        return rows
+
+    async def _auction_grades_on(
+        self, market: str, item: ItemMaster, date_str: str
+    ) -> dict:
+        """경매결과를 날짜별로 단위·등급·법인 집계해 캐시한다.
+
+        반환: aggregate_auction_grades() 결과
+        ({"unitName", "grades", "units": [{"unitName", "grades"}]})
+        """
+        cache_key = f"auction_grades|v1|{market}|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        rows = await self._auction_rows_on(market, item, date_str)
         data = aggregate_auction_grades(
             rows, item.name, AUCTION_CORP_ORDER.get(market)
         )
@@ -375,6 +412,45 @@ class BixService:
             pass
         self._cache.set(cache_key, data, ttl_for(date_str, latest))
         return data
+
+    async def corp_breakdown(
+        self,
+        market: str,
+        item: ItemMaster,
+        corp_name: str,
+        grade_code: str,
+        unit_name: str,
+        date_str: str,
+    ) -> dict:
+        """낙찰 상세: 경매결과 원본을 산지(출하지)·품종·친환경 구분별로 집계."""
+        rows = await self._auction_rows_on(market, item, date_str)
+        target_corp = (corp_name or ALL_CORP_NAME).strip() or ALL_CORP_NAME
+        resolved_unit = unit_name.strip()
+        if not resolved_unit:
+            agg = aggregate_auction_grades(
+                rows, item.name, AUCTION_CORP_ORDER.get(market)
+            )
+            resolved_unit = agg.get("unitName", "")
+        data = auction_breakdown(rows, item.name, grade_code, target_corp, resolved_unit)
+        grade_name = (
+            AUCTION_GRADE_NAMES.get(grade_code, "")
+            if grade_code != ALL_GRADE_CODE
+            else "전체"
+        )
+        return {
+            "market": market,
+            "itemId": item.item_id,
+            "date": date_str,
+            "corpName": target_corp,
+            "gradeCode": grade_code,
+            "gradeName": grade_name,
+            "gradeLabel": AUCTION_GRADE_LABELS.get(grade_code, ""),
+            "unitName": resolved_unit,
+            "totalQuantity": data["totalQuantity"],
+            "origins": data["origins"],
+            "breeds": data["breeds"],
+            "eco": data["eco"],
+        }
 
     async def _previous_auction_grades(
         self, market: str, item: ItemMaster, date_str: str
