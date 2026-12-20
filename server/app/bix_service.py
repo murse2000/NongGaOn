@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import timedelta
@@ -9,7 +10,9 @@ from typing import TYPE_CHECKING
 
 from .cache import SqliteCache
 from .common import (
+    ALL_CORP_NAME,
     ALL_GRADE_CODE,
+    AUCTION_GRADE_NAMES,
     EMPTY_TTL_SECONDS,
     FRESH_TTL_SECONDS,
     aggregate_auction_grades,
@@ -20,8 +23,10 @@ from .common import (
     parse_price,
     representative_point,
     today_kst,
+    trend_point,
     ttl_for,
     weighted_average_points,
+    with_unit_changes,
 )
 from .garak_client import GarakBixClient, GarakBixError
 from .items import (
@@ -58,6 +63,10 @@ AUCTION_CORP_ORDER: dict[str, list[str]] = {
 }
 # 날짜 미지정 조회 시 직전 거래일 탐색 범위(주말·연휴·품목 미거래 대응)
 CORP_FALLBACK_DAYS = 7
+# 등급별 전일 대비 비교용 직전 거래일 탐색 범위
+CORP_PREV_LOOKBACK_DAYS = 7
+# 추이 조회 시 날짜별 경매결과 동시 호출 수
+TREND_FETCH_CONCURRENCY = 5
 
 
 class BixService:
@@ -333,6 +342,62 @@ class BixService:
         self._cache.set(cache_key, result, ttl_for(date_str, latest))
         return result
 
+    async def _auction_grades_on(
+        self, market: str, item: ItemMaster, date_str: str
+    ) -> dict:
+        """경매결과를 날짜별로 단위·등급·법인 집계해 캐시한다.
+
+        반환: aggregate_auction_grades() 결과
+        ({"unitName", "grades", "units": [{"unitName", "grades"}]})
+        """
+        cache_key = f"auction_grades|v1|{market}|{item.item_id}|{date_str}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
+        rows = await self._client.query_datasource(
+            AUCTION_RESULT_BIX_ID,
+            AUCTION_RESULT_DATASOURCE_ID,
+            {
+                "mrktDiv": AUCTION_MARKET_DIV[market],
+                "corpCd": "",
+                "orgnNm": "",
+                "itmNm": item.name,
+                "selectedDate": date_str,
+            },
+        )
+        data = aggregate_auction_grades(
+            rows, item.name, AUCTION_CORP_ORDER.get(market)
+        )
+        latest: str | None = None
+        try:
+            latest = await self.latest_trade_date(market)
+        except Exception:
+            pass
+        self._cache.set(cache_key, data, ttl_for(date_str, latest))
+        return data
+
+    async def _previous_auction_grades(
+        self, market: str, item: ItemMaster, date_str: str
+    ) -> dict | None:
+        """기준일 직전의 경매결과가 있는 거래일 집계(최대 CORP_PREV_LOOKBACK_DAYS일 전)."""
+        start = parse(date_str)
+        for offset in range(1, CORP_PREV_LOOKBACK_DAYS + 1):
+            candidate = fmt(start - timedelta(days=offset))
+            try:
+                data = await self._auction_grades_on(market, item, candidate)
+            except Exception as exc:
+                logger.warning(
+                    "직전 거래일 경매결과 조회 실패(%s/%s %s): %s",
+                    market,
+                    item.item_id,
+                    candidate,
+                    exc,
+                )
+                continue
+            if data.get("grades"):
+                return data
+        return None
+
     async def _corp_board_rows(self, market: str, date_str: str) -> list[dict]:
         return await self._client.query(
             CORP_BIX_ID,
@@ -397,7 +462,7 @@ class BixService:
         """
         # fallback/explicit 결과가 섞이지 않도록 캐시 키를 분리한다
         cache_key = (
-            f"corp|v2|{market}|{item.item_id}|{date_str}|fb{1 if allow_fallback else 0}"
+            f"corp|v3|{market}|{item.item_id}|{date_str}|fb{1 if allow_fallback else 0}"
         )
         cached = self._cache.get(cache_key)
         if cached is not None:
@@ -432,22 +497,9 @@ class BixService:
                 }
             )
 
-        grade_data: dict = {"unitName": "", "grades": []}
+        current: dict = {"unitName": "", "grades": [], "units": []}
         try:
-            auction_rows = await self._client.query_datasource(
-                AUCTION_RESULT_BIX_ID,
-                AUCTION_RESULT_DATASOURCE_ID,
-                {
-                    "mrktDiv": AUCTION_MARKET_DIV[market],
-                    "corpCd": "",
-                    "orgnNm": "",
-                    "itmNm": item.name,
-                    "selectedDate": chosen_date,
-                },
-            )
-            grade_data = aggregate_auction_grades(
-                auction_rows, item.name, AUCTION_CORP_ORDER.get(market)
-            )
+            current = await self._auction_grades_on(market, item, chosen_date)
         except Exception as exc:  # 등급별 조회 실패 시 법인별 평균은 그대로 제공
             logger.warning(
                 "경매결과 등급 조회 실패(%s/%s %s): %s",
@@ -456,6 +508,22 @@ class BixService:
                 chosen_date,
                 exc,
             )
+
+        grade_units: list[dict] = []
+        if current["grades"]:
+            previous_units: list[dict] | None = None
+            try:
+                previous = await self._previous_auction_grades(market, item, chosen_date)
+                previous_units = previous["units"] if previous else None
+            except Exception as exc:
+                logger.warning(
+                    "직전 거래일 경매결과 조회 실패(%s/%s %s): %s",
+                    market,
+                    item.item_id,
+                    chosen_date,
+                    exc,
+                )
+            grade_units = with_unit_changes(current["units"], previous_units)
 
         result = {
             "market": market,
@@ -467,8 +535,9 @@ class BixService:
             "todayLow": parse_price(by_class.get("최저", {}).get("금일가격")),
             "dayRate": parse_price(avg_row.get("평균")),
             "corporations": corporations,
-            "grades": grade_data["grades"],
-            "gradeUnit": grade_data["unitName"],
+            "grades": grade_units[0]["grades"] if grade_units else [],
+            "gradeUnits": grade_units,
+            "gradeUnit": current["unitName"] if grade_units else "",
             "gradeSource": "도매시장법인 경매결과(출하자 부여 등급)",
         }
         latest: str | None = None
@@ -478,3 +547,64 @@ class BixService:
             pass
         self._cache.set(cache_key, result, ttl_for(date_str, latest))
         return result
+
+    async def corp_trend(
+        self,
+        market: str,
+        item: ItemMaster,
+        corp_name: str,
+        grade_code: str,
+        unit_name: str,
+        days: int,
+        end_date: str,
+    ) -> dict:
+        """법인(ALL이면 등급 평균)·등급·단위의 최근 N일 가격 추이.
+
+        날짜별 경매결과 집계(`_auction_grades_on`)를 최대 TREND_FETCH_CONCURRENCY개씩
+        병렬 조회하고, 데이터가 없는 날짜(휴장일·미거래)는 건너뛴다.
+        """
+        target_corp = (corp_name or ALL_CORP_NAME).strip() or ALL_CORP_NAME
+        end = parse(end_date)
+        dates = [fmt(end - timedelta(days=offset)) for offset in range(days - 1, -1, -1)]
+        semaphore = asyncio.Semaphore(TREND_FETCH_CONCURRENCY)
+
+        async def load(date_str: str) -> tuple[str, dict | None]:
+            async with semaphore:
+                try:
+                    return date_str, await self._auction_grades_on(market, item, date_str)
+                except Exception as exc:
+                    logger.warning(
+                        "추이 경매결과 조회 실패(%s/%s %s): %s",
+                        market,
+                        item.item_id,
+                        date_str,
+                        exc,
+                    )
+                    return date_str, None
+
+        loaded = await asyncio.gather(*(load(date_str) for date_str in dates))
+
+        resolved_unit = unit_name.strip()
+        if not resolved_unit:
+            for _date_str, data in reversed(loaded):
+                if data and data.get("unitName"):
+                    resolved_unit = data["unitName"]
+                    break
+
+        points: list[dict] = []
+        for date_str, data in loaded:
+            point = trend_point(data, resolved_unit, grade_code, target_corp)
+            if point is not None:
+                points.append({"date": date_str, **point})
+
+        return {
+            "market": market,
+            "itemId": item.item_id,
+            "corpName": target_corp,
+            "gradeCode": grade_code,
+            "gradeName": AUCTION_GRADE_NAMES.get(grade_code, ""),
+            "unitName": resolved_unit,
+            "days": days,
+            "endDate": fmt(end),
+            "points": points,
+        }

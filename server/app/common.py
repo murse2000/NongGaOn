@@ -60,6 +60,9 @@ _CORP_NAME_ALIASES = {
     "농협강서공판장": "농협강서공판장",
     "강서청과": "강서청과",
 }
+ALL_CORP_NAME = "ALL"            # 추이 조회 시 등급 전체 평균(법인 구분 없음)
+MAX_AUCTION_UNITS = 4            # 단위 선택지 최대 개수(거래수량 상위)
+MIN_AUCTION_UNIT_SHARE = 0.02    # 대표 단위 외 단위를 포함할 최소 거래수량 비중
 
 
 def today_kst() -> date:
@@ -300,20 +303,97 @@ def auction_grade(raw_grade: object) -> tuple[str, str] | None:
     return AUCTION_GRADE_MAP.get(str(raw_grade or "").strip())
 
 
+def _empty_grade(grade_code: str) -> dict:
+    return {
+        "gradeCode": grade_code,
+        "gradeName": AUCTION_GRADE_NAMES[grade_code],
+        "gradeLabel": AUCTION_GRADE_LABELS[grade_code],
+        "avgPrice": 0.0,
+        "maxPrice": 0.0,
+        "lowPrice": 0.0,
+        "quantity": 0.0,
+        "prevAvgPrice": 0.0,
+        "dayGap": 0.0,
+        "dayRate": 0.0,
+        "corporations": [],
+    }
+
+
+def _aggregate_auction_unit(
+    matched: list[tuple[str, str, str, float, float]],
+    unit_name: str,
+    ordered_corps: list[str],
+) -> list[dict]:
+    """한 거래단위의 등급별·법인별 수량 가중평균(4등급 항상 반환)."""
+    by_grade_corp: dict[tuple[str, str], list[float]] = {}
+    grade_totals: dict[str, list[float]] = {}
+    for gcode, corp, unit, qty, price in matched:
+        if unit != unit_name:
+            continue
+        acc = by_grade_corp.setdefault((gcode, corp), [0.0, 0.0, price, price])
+        acc[0] += qty
+        acc[1] += qty * price
+        acc[2] = min(acc[2], price)
+        acc[3] = max(acc[3], price)
+        total = grade_totals.setdefault(gcode, [0.0, 0.0, price, price])
+        total[0] += qty
+        total[1] += qty * price
+        total[2] = min(total[2], price)
+        total[3] = max(total[3], price)
+
+    grades: list[dict] = []
+    for gcode in AUCTION_GRADE_ORDER:
+        total = grade_totals.get(gcode)
+        grade = _empty_grade(gcode)
+        if total is not None:
+            grade.update(
+                {
+                    "avgPrice": round(total[1] / total[0], 1) if total[0] else 0.0,
+                    "maxPrice": total[3],
+                    "lowPrice": total[2],
+                    "quantity": round(total[0], 1),
+                }
+            )
+            corporations = []
+            for corp in ordered_corps:
+                acc = by_grade_corp.get((gcode, corp))
+                if acc is None:
+                    continue
+                corporations.append(
+                    {
+                        "corpName": corp,
+                        "avgPrice": round(acc[1] / acc[0], 1) if acc[0] else 0.0,
+                        "maxPrice": acc[3],
+                        "lowPrice": acc[2],
+                        "quantity": round(acc[0], 1),
+                        "prevAvgPrice": 0.0,
+                        "dayGap": 0.0,
+                        "dayRate": 0.0,
+                    }
+                )
+            grade["corporations"] = corporations
+        grades.append(grade)
+    return grades
+
+
 def aggregate_auction_grades(
     rows: list[dict],
     item_name: str,
     corp_order: list[str] | None = None,
 ) -> dict:
-    """경매결과 원본 행을 대표 단위 기준 등급별·법인별 수량 가중평균으로 집계한다.
+    """경매결과 원본 행을 단위별·등급별·법인별 수량 가중평균으로 집계한다.
 
     - 대표품목명(RPTV_ITM_NM)이 품목명과 정확히 일치하는 행만 사용
     - 출하자 등급을 특·상·보통·하로 묶고 등외·없음·무등급은 제외
-    - 대표 단위: 유효 행의 거래수량(DEAL_QTY) 합이 가장 큰 단위 하나
-    - 등급은 특·상·보통·하 4개를 항상 반환(거래가 없으면 avgPrice=0, corporations=[])
+    - 단위: 거래수량 내림차순 상위 MAX_AUCTION_UNITS개. 두 번째 이후 단위는
+      전체 수량의 MIN_AUCTION_UNIT_SHARE 이상인 것만 포함(잡다한 소수 단위 제외)
+    - 각 단위의 등급은 특·상·보통·하 4개를 항상 반환(거래가 없으면 avgPrice=0)
+    반환: {"unitName": 대표 단위, "grades": 대표 단위 등급 목록,
+           "units": [{"unitName": str, "grades": [...]}, ...]}
     """
     matched: list[tuple[str, str, str, float, float]] = []
     unit_qty: dict[str, float] = {}
+    seen_corps: list[str] = []
     for row in rows:
         if str(row.get("RPTV_ITM_NM", "")).strip() != item_name:
             continue
@@ -328,63 +408,136 @@ def aggregate_auction_grades(
             continue
         matched.append((grade[0], corp, unit, qty, price))
         unit_qty[unit] = unit_qty.get(unit, 0.0) + qty
-    if not matched:
-        return {"unitName": "", "grades": []}
-
-    unit_name = max(unit_qty, key=unit_qty.get)
-    by_grade_corp: dict[tuple[str, str], list[float]] = {}
-    grade_totals: dict[str, list[float]] = {}
-    seen_corps: list[str] = []
-    for gcode, corp, unit, qty, price in matched:
-        if unit != unit_name:
-            continue
         if corp not in seen_corps:
             seen_corps.append(corp)
-        acc = by_grade_corp.setdefault((gcode, corp), [0.0, 0.0, price, price])
-        acc[0] += qty
-        acc[1] += qty * price
-        acc[2] = min(acc[2], price)
-        acc[3] = max(acc[3], price)
-        total = grade_totals.setdefault(gcode, [0.0, 0.0, price, price])
-        total[0] += qty
-        total[1] += qty * price
-        total[2] = min(total[2], price)
-        total[3] = max(total[3], price)
+    if not matched:
+        return {"unitName": "", "grades": [], "units": []}
 
-    def _corp_rank(corp: str) -> tuple[int, str]:
-        if corp_order and corp in corp_order:
-            return corp_order.index(corp), corp
-        return len(corp_order or []), corp
+    total_qty = sum(unit_qty.values())
+    ranked_units = sorted(unit_qty, key=lambda u: (-unit_qty[u], u))
+    unit_names = [
+        unit
+        for index, unit in enumerate(ranked_units)
+        if index == 0
+        or (
+            index < MAX_AUCTION_UNITS
+            and unit_qty[unit] >= total_qty * MIN_AUCTION_UNIT_SHARE
+        )
+    ]
 
-    ordered_corps = sorted(seen_corps, key=_corp_rank)
-    grades: list[dict] = []
-    for gcode in AUCTION_GRADE_ORDER:
-        total = grade_totals.get(gcode)
-        corporations = []
-        if total is not None:
-            for corp in ordered_corps:
-                acc = by_grade_corp.get((gcode, corp))
-                if acc is None:
-                    continue
+    order = list(corp_order or [])
+    ordered_corps = sorted(
+        seen_corps,
+        key=lambda c: (order.index(c) if c in order else len(order), c),
+    )
+    units = [
+        {
+            "unitName": unit_name,
+            "grades": _aggregate_auction_unit(matched, unit_name, ordered_corps),
+        }
+        for unit_name in unit_names
+    ]
+    return {
+        "unitName": unit_names[0],
+        "grades": units[0]["grades"],
+        "units": units,
+    }
+
+
+def _pct_change(today: float, previous: float) -> tuple[float, float, float]:
+    """(전일가, 전일 대비 차이, 전일 지수 100=동일). 비교할 데이터가 없으면 모두 0."""
+    if today <= 0 or previous <= 0:
+        return 0.0, 0.0, 0.0
+    return round(previous, 1), round(today - previous, 1), round(today / previous * 100, 2)
+
+
+def with_unit_changes(
+    current_units: list[dict],
+    previous_units: list[dict] | None,
+) -> list[dict]:
+    """현재 단위·등급·법인별 집계에 직전 거래일 대비(dayGap, dayRate)를 채운 새 목록을 반환한다.
+
+    원본 집계(캐시 저장본)는 변경하지 않는다. 같은 단위·등급·법인이 직전 거래일에
+    없으면 등락은 0으로 둔다.
+    """
+    previous_by_unit = {
+        u.get("unitName"): u.get("grades") or [] for u in (previous_units or [])
+    }
+    result: list[dict] = []
+    for unit in current_units:
+        prev_grades = {
+            g.get("gradeCode"): g
+            for g in previous_by_unit.get(unit.get("unitName"), [])
+        }
+        grades: list[dict] = []
+        for grade in unit.get("grades", []):
+            prev_grade = prev_grades.get(grade.get("gradeCode")) or {}
+            prev_corps = {
+                c.get("corpName"): c for c in prev_grade.get("corporations", [])
+            }
+            prev_avg, day_gap, day_rate = _pct_change(
+                float(grade.get("avgPrice", 0) or 0),
+                float(prev_grade.get("avgPrice", 0) or 0),
+            )
+            corporations = []
+            for corp in grade.get("corporations", []):
+                prev_corp = prev_corps.get(corp.get("corpName")) or {}
+                corp_prev, corp_gap, corp_rate = _pct_change(
+                    float(corp.get("avgPrice", 0) or 0),
+                    float(prev_corp.get("avgPrice", 0) or 0),
+                )
                 corporations.append(
                     {
-                        "corpName": corp,
-                        "avgPrice": round(acc[1] / acc[0], 1) if acc[0] else 0.0,
-                        "maxPrice": acc[3],
-                        "lowPrice": acc[2],
-                        "quantity": round(acc[0], 1),
+                        **corp,
+                        "prevAvgPrice": corp_prev,
+                        "dayGap": corp_gap,
+                        "dayRate": corp_rate,
                     }
                 )
-        grades.append(
-            {
-                "gradeCode": gcode,
-                "gradeName": AUCTION_GRADE_NAMES[gcode],
-                "gradeLabel": AUCTION_GRADE_LABELS[gcode],
-                "avgPrice": round(total[1] / total[0], 1) if total and total[0] else 0.0,
-                "maxPrice": total[3] if total else 0.0,
-                "lowPrice": total[2] if total else 0.0,
-                "quantity": round(total[0], 1) if total else 0.0,
-                "corporations": corporations,
-            }
+            grades.append(
+                {
+                    **grade,
+                    "prevAvgPrice": prev_avg,
+                    "dayGap": day_gap,
+                    "dayRate": day_rate,
+                    "corporations": corporations,
+                }
+            )
+        result.append({"unitName": unit.get("unitName", ""), "grades": grades})
+    return result
+
+
+def trend_point(
+    data: dict | None,
+    unit_name: str,
+    grade_code: str,
+    corp_name: str = ALL_CORP_NAME,
+) -> dict | None:
+    """날짜별 집계 결과에서 특정 단위·등급·법인(ALL이면 등급 평균)의 가격 포인트를 꺼낸다."""
+    if not data:
+        return None
+    unit = next(
+        (u for u in data.get("units", []) if u.get("unitName") == unit_name), None
+    )
+    if unit is None:
+        return None
+    grade = next(
+        (g for g in unit.get("grades", []) if g.get("gradeCode") == grade_code), None
+    )
+    if grade is None or float(grade.get("avgPrice", 0) or 0) <= 0:
+        return None
+    if not corp_name or corp_name == ALL_CORP_NAME:
+        source = grade
+    else:
+        source = next(
+            (c for c in grade.get("corporations", []) if c.get("corpName") == corp_name),
+            None,
         )
-    return {"unitName": unit_name, "grades": grades}
+        if source is None or float(source.get("avgPrice", 0) or 0) <= 0:
+            return None
+    return {
+        "avgPrice": float(source.get("avgPrice", 0) or 0),
+        "maxPrice": float(source.get("maxPrice", 0) or 0),
+        "lowPrice": float(source.get("lowPrice", 0) or 0),
+        "quantity": float(source.get("quantity", 0) or 0),
+    }

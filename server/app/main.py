@@ -122,6 +122,7 @@ async def _latest_national_rep(market: str, date: str | None, item_id: str) -> d
         "dayRate": rep["dayRate"] if rep else 0.0,
         "corporations": [],
         "grades": [],
+        "gradeUnits": [],
         "gradeUnit": "",
         "gradeSource": "",
     }
@@ -307,6 +308,44 @@ async def corps(
             return await _latest_national_rep(market, date, item)
         date_str = date or await bix.latest_trade_date(market)
         return await bix.corporations(market, master, date_str, allow_fallback=date is None)
+    except GarakBixError as exc:
+        raise _upstream_error(exc) from exc
+
+
+@app.get("/api/v1/corps/trend")
+async def corps_trend(
+    market: str = Query("GARAK"),
+    item: str = Query(...),
+    corp: str = Query("ALL"),
+    grade: str = Query("0"),
+    unit: str = Query(""),
+    days: int = Query(7, ge=1, le=30),
+    date: str | None = Query(None),
+) -> dict:
+    """법인·등급·단위 가격 추이 (일별 경매결과 집계).
+
+    corp=ALL이면 등급 전체 평균(시장 평균) 추이. unit이 비면 최근 거래일 대표 단위.
+    """
+    _check_market(market)
+    master = _item_or_404(item)
+    date = _date_or_400(date)
+    if grade not in ("0", "1", "2", "3"):
+        raise HTTPException(status_code=400, detail="등급 코드는 0~3 입니다")
+    if market == LOCAL_MARKET or _is_national(market):
+        return {
+            "market": market,
+            "itemId": item,
+            "corpName": corp,
+            "gradeCode": grade,
+            "gradeName": "",
+            "unitName": unit,
+            "days": days,
+            "endDate": date or "",
+            "points": [],
+        }
+    try:
+        end_date = date or await bix.latest_trade_date(market)
+        return await bix.corp_trend(market, master, corp, grade, unit, days, end_date)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
 

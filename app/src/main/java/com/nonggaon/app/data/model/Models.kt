@@ -114,6 +114,9 @@ data class CorpPrice(
     val lowPrice: Double = 0.0,
     /** 등급별 집계에서의 거래량(거래 단위 수량 합). 전체 법인별가격에서는 0 */
     val quantity: Double = 0.0,
+    /** 전일 대비 (dayRate: 100=전일 동일, 0=비교 데이터 없음) */
+    val dayGap: Double = 0.0,
+    val dayRate: Double = 0.0,
 )
 
 /** 등급별(특·상·보통·하) 법인 가격 — 경매결과의 출하자 부여 등급 기준 */
@@ -125,7 +128,39 @@ data class CorpGrade(
     val maxPrice: Double = 0.0,
     val lowPrice: Double = 0.0,
     val quantity: Double = 0.0,
+    /** 전일 평균가와 전일 대비 (dayRate: 100=전일 동일, 0=비교 데이터 없음) */
+    val prevAvgPrice: Double = 0.0,
+    val dayGap: Double = 0.0,
+    val dayRate: Double = 0.0,
     val corporations: List<CorpPrice> = emptyList(),
+)
+
+/** 거래단위별 등급 가격 묶음 (예: "20kg" 기준 특·상·보통·하) */
+data class CorpGradeUnit(
+    val unitName: String = "",
+    val grades: List<CorpGrade> = emptyList(),
+)
+
+/** 법인·등급·단위 가격 추이 포인트 */
+data class CorpTrendPoint(
+    val date: String = "",
+    val avgPrice: Double = 0.0,
+    val maxPrice: Double = 0.0,
+    val lowPrice: Double = 0.0,
+    val quantity: Double = 0.0,
+)
+
+data class CorpTrendResponse(
+    val market: String = "GARAK",
+    val itemId: String = "",
+    /** 법인명 또는 "ALL"(등급 전체 평균 = 시장 평균) */
+    val corpName: String = "ALL",
+    val gradeCode: String = "",
+    val gradeName: String = "",
+    val unitName: String = "",
+    val days: Int = 7,
+    val endDate: String = "",
+    val points: List<CorpTrendPoint> = emptyList(),
 )
 
 data class CorpsResponse(
@@ -138,8 +173,10 @@ data class CorpsResponse(
     val todayLow: Double = 0.0,
     val dayRate: Double = 0.0,
     val corporations: List<CorpPrice> = emptyList(),
-    /** 등급별 법인 가격 (특·상·보통·하). 경매결과가 없으면 빈 목록 */
+    /** 등급별 법인 가격 (대표 단위 = gradeUnits 첫 번째). 경매결과가 없으면 빈 목록 */
     val grades: List<CorpGrade> = emptyList(),
+    /** 거래단위별 등급 가격 목록 (거래수량 순). 비어 있으면 등급 데이터 없음 */
+    val gradeUnits: List<CorpGradeUnit> = emptyList(),
     /** 등급별 집계의 대표 거래단위 (예: "20kg") */
     val gradeUnit: String = "",
     /** 등급 기준 출처 안내 */

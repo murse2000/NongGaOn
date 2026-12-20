@@ -3,6 +3,7 @@ package com.nonggaon.app.data.remote
 import com.google.gson.Gson
 import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.model.AuctionsResponse
+import com.nonggaon.app.data.model.CorpTrendResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
 import com.nonggaon.app.data.model.MarketsResponse
@@ -57,6 +58,24 @@ class NongGaonApi(
     suspend fun corps(market: String, itemId: String, date: String? = null): CorpsResponse {
         val dateParam = if (date != null) "&date=$date" else ""
         return get("api/v1/corps?market=$market&item=$itemId$dateParam", CorpsResponse::class.java)
+    }
+
+    /** 법인(ALL=시장 평균)·등급·단위 가격 추이 (최근 days일) */
+    suspend fun corpTrend(
+        market: String,
+        itemId: String,
+        corp: String,
+        grade: String,
+        unit: String,
+        days: Int,
+    ): CorpTrendResponse {
+        // 법인명·단위는 한글/특수문자가 올 수 있어 쿼리 인코딩한다
+        val corpParam = java.net.URLEncoder.encode(corp, "UTF-8")
+        val unitParam = java.net.URLEncoder.encode(unit, "UTF-8")
+        return get(
+            "api/v1/corps/trend?market=$market&item=$itemId&corp=$corpParam&grade=$grade&unit=$unitParam&days=$days",
+            CorpTrendResponse::class.java,
+        )
     }
 
     suspend fun sources(): SourcesResponse = get("api/v1/sources", SourcesResponse::class.java)

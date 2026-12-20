@@ -1,4 +1,4 @@
-"""법인별·등급별 가격 집계와 BixService.corporations 날짜 폴백 단위 테스트."""
+"""법인별·등급별·단위별 가격 집계, 전일 대비, 추이, BixService 날짜 폴백 단위 테스트."""
 
 import tempfile
 import unittest
@@ -9,6 +9,8 @@ from app.common import (
     aggregate_auction_grades,
     auction_grade,
     normalize_corp_name,
+    trend_point,
+    with_unit_changes,
 )
 from app.items import ITEM_MAP
 
@@ -61,13 +63,16 @@ class AggregateAuctionGradesTest(unittest.TestCase):
             _row("(주)중앙청과", "20kg", "9등(등외)", 500, 1000),
             _row("(주)중앙청과", "20kg", "없음", 50, 9000),
             _row("강동수산(주)", "20kg", "특(1등)", 100, 99999),
-            # 다른 단위(대표 단위 20kg에서 제외)
+            # 다른 단위(전체 수량의 2% 이상이면 단위 선택지에 포함)
             _row("한국청과(주)", "10kg", "특(1등)", 100, 6000),
             # 다른 품목(빨간양배추) — 품목명 정확 일치만 사용
             _row("한국청과(주)", "20kg", "특(1등)", 999, 1, item="빨간양배추"),
         ]
         result = aggregate_auction_grades(rows, "당근", GARAK_ORDER)
         self.assertEqual(result["unitName"], "20kg")
+        self.assertEqual([u["unitName"] for u in result["units"]], ["20kg", "10kg"])
+        self.assertEqual(result["grades"], result["units"][0]["grades"])
+
         grades = {g["gradeCode"]: g for g in result["grades"]}
         self.assertEqual([g["gradeCode"] for g in result["grades"]], ["0", "1", "2", "3"])
 
@@ -79,12 +84,16 @@ class AggregateAuctionGradesTest(unittest.TestCase):
         self.assertEqual(teuk["avgPrice"], expected_avg)
         self.assertEqual(teuk["maxPrice"], 63000.0)
         self.assertEqual(teuk["lowPrice"], 47000.0)
+        # 전일 대비 기본값은 0
+        self.assertEqual(teuk["dayRate"], 0.0)
+        self.assertEqual(teuk["dayGap"], 0.0)
         corps = {c["corpName"]: c for c in teuk["corporations"]}
         self.assertEqual([c["corpName"] for c in teuk["corporations"]], ["동화", "한국청과"])
         self.assertEqual(
             corps["한국청과"]["avgPrice"], round((150 * 47000 + 108 * 63000) / 258.0, 1)
         )
         self.assertEqual(corps["한국청과"]["quantity"], 258.0)
+        self.assertEqual(corps["한국청과"]["dayRate"], 0.0)
 
         self.assertEqual(grades["1"]["quantity"], 54.0)
         self.assertEqual(grades["1"]["avgPrice"], 56000.0)
@@ -96,10 +105,41 @@ class AggregateAuctionGradesTest(unittest.TestCase):
         self.assertEqual(grades["3"]["avgPrice"], 30000.0)
         self.assertEqual(grades["3"]["gradeLabel"], "4등 이하")
 
+        # 두 번째 단위(10kg)는 그 단위 거래만 집계
+        ten_kg = result["units"][1]["grades"]
+        self.assertEqual(ten_kg[0]["avgPrice"], 6000.0)
+        self.assertEqual(ten_kg[0]["quantity"], 100.0)
+        self.assertEqual([c["corpName"] for c in ten_kg[0]["corporations"]], ["한국청과"])
+        self.assertEqual(ten_kg[1]["avgPrice"], 0.0)
+
     def test_returns_empty_when_no_comparable_rows(self):
         rows = [_row("한국청과(주)", "20kg", "9등(등외)", 10, 1000)]
         result = aggregate_auction_grades(rows, "당근", GARAK_ORDER)
-        self.assertEqual(result, {"unitName": "", "grades": []})
+        self.assertEqual(result, {"unitName": "", "grades": [], "units": []})
+
+    def test_small_units_are_excluded_except_main_unit(self):
+        rows = [
+            _row("한국청과(주)", "20kg", "특(1등)", 10000, 1000),
+            _row("한국청과(주)", "10kg", "특(1등)", 100, 600),  # 0.98% < 2%
+            _row("한국청과(주)", "5kg", "특(1등)", 50, 300),
+        ]
+        result = aggregate_auction_grades(rows, "당근", GARAK_ORDER)
+        self.assertEqual([u["unitName"] for u in result["units"]], ["20kg"])
+        self.assertEqual(result["unitName"], "20kg")
+
+    def test_units_are_limited_to_top_four_by_quantity(self):
+        rows = [
+            _row("한국청과(주)", "20kg", "특(1등)", 5000, 1000),
+            _row("한국청과(주)", "15kg", "특(1등)", 4000, 1000),
+            _row("한국청과(주)", "12kg", "특(1등)", 3000, 1000),
+            _row("한국청과(주)", "10kg", "특(1등)", 2000, 1000),
+            _row("한국청과(주)", "8kg", "특(1등)", 1000, 1000),
+        ]
+        result = aggregate_auction_grades(rows, "당근", GARAK_ORDER)
+        self.assertEqual(
+            [u["unitName"] for u in result["units"]],
+            ["20kg", "15kg", "12kg", "10kg"],
+        )
 
     def test_gangseo_corps_order(self):
         rows = [
@@ -109,6 +149,105 @@ class AggregateAuctionGradesTest(unittest.TestCase):
         result = aggregate_auction_grades(rows, "고구마", ["서부청과", "농협강서공판장", "강서청과"])
         corps = result["grades"][0]["corporations"]
         self.assertEqual([c["corpName"] for c in corps], ["서부청과", "강서청과"])
+
+
+class PrevDayChangeTest(unittest.TestCase):
+    def test_changes_are_applied_per_unit_grade_and_corp(self):
+        today = aggregate_auction_grades(
+            [
+                _row("한국청과(주)", "20kg", "특(1등)", 100, 5000),
+                _row("한국청과(주)", "20kg", "특(1등)", 100, 5200),
+                _row("한국청과(주)", "20kg", "상(2등)", 50, 4000),
+                _row("한국청과(주)", "10kg", "특(1등)", 10, 2500),
+            ],
+            "당근",
+            GARAK_ORDER,
+        )
+        previous = aggregate_auction_grades(
+            [
+                _row("한국청과(주)", "20kg", "특(1등)", 100, 4600),
+                _row("한국청과(주)", "20kg", "상(2등)", 50, 3800),
+                _row("한국청과(주)", "10kg", "특(1등)", 10, 2300),
+            ],
+            "당근",
+            GARAK_ORDER,
+        )
+        merged = with_unit_changes(today["units"], previous["units"])
+        by_unit = {u["unitName"]: {g["gradeCode"]: g for g in u["grades"]} for u in merged}
+
+        teuk20 = by_unit["20kg"]["0"]
+        self.assertEqual(teuk20["avgPrice"], 5100.0)
+        self.assertEqual(teuk20["prevAvgPrice"], 4600.0)
+        self.assertEqual(teuk20["dayGap"], 500.0)
+        self.assertEqual(teuk20["dayRate"], 110.87)
+        corp = teuk20["corporations"][0]
+        self.assertEqual(corp["prevAvgPrice"], 4600.0)
+        self.assertEqual(corp["dayGap"], 500.0)
+        self.assertEqual(corp["dayRate"], 110.87)
+
+        sang20 = by_unit["20kg"]["1"]
+        self.assertEqual(sang20["dayGap"], 200.0)
+        self.assertEqual(sang20["dayRate"], 105.26)
+        # 보통: 당일 거래 없음
+        self.assertEqual(by_unit["20kg"]["2"]["dayRate"], 0.0)
+        # 10kg 단위는 같은 단위 전일 값과 비교
+        teuk10 = by_unit["10kg"]["0"]
+        self.assertEqual(teuk10["dayGap"], 200.0)
+        self.assertEqual(teuk10["dayRate"], 108.7)
+
+        # 원본 집계(캐시 저장본)는 변경되지 않는다
+        self.assertEqual(today["units"][0]["grades"][0]["dayRate"], 0.0)
+        self.assertEqual(today["units"][0]["grades"][0]["corporations"][0]["dayGap"], 0.0)
+
+    def test_missing_previous_leaves_changes_zero(self):
+        today = aggregate_auction_grades(
+            [_row("한국청과(주)", "20kg", "특(1등)", 10, 5100)], "당근", GARAK_ORDER
+        )
+        merged = with_unit_changes(today["units"], None)
+        grade = merged[0]["grades"][0]
+        self.assertEqual(grade["prevAvgPrice"], 0.0)
+        self.assertEqual(grade["dayGap"], 0.0)
+        self.assertEqual(grade["dayRate"], 0.0)
+        self.assertEqual(grade["corporations"][0]["dayRate"], 0.0)
+
+    def test_previous_unit_mismatch_is_not_compared(self):
+        today = aggregate_auction_grades(
+            [_row("한국청과(주)", "10kg", "특(1등)", 10, 5100)], "당근", GARAK_ORDER
+        )
+        previous = aggregate_auction_grades(
+            [_row("한국청과(주)", "20kg", "특(1등)", 10, 4000)], "당근", GARAK_ORDER
+        )
+        merged = with_unit_changes(today["units"], previous["units"])
+        self.assertEqual(merged[0]["grades"][0]["dayRate"], 0.0)
+
+
+class TrendPointTest(unittest.TestCase):
+    def setUp(self):
+        self.data = aggregate_auction_grades(
+            [
+                _row("한국청과(주)", "20kg", "특(1등)", 10, 4000),
+                _row("동화청과(주)", "20kg", "특(1등)", 30, 4200),
+                _row("한국청과(주)", "20kg", "상(2등)", 10, 3000),
+            ],
+            "당근",
+            GARAK_ORDER,
+        )
+
+    def test_corp_point(self):
+        point = trend_point(self.data, "20kg", "0", "한국청과")
+        self.assertEqual(point, {"avgPrice": 4000.0, "maxPrice": 4000.0, "lowPrice": 4000.0, "quantity": 10.0})
+
+    def test_all_corp_returns_grade_average(self):
+        point = trend_point(self.data, "20kg", "0", "ALL")
+        self.assertEqual(point["avgPrice"], 4150.0)  # (10*4000 + 30*4200) / 40
+        self.assertEqual(point["quantity"], 40.0)
+
+    def test_missing_grade_corp_or_unit_returns_none(self):
+        self.assertIsNone(trend_point(self.data, "20kg", "0", "대아청과"))
+        self.assertIsNone(trend_point(self.data, "20kg", "3", "ALL"))
+        self.assertIsNone(trend_point(self.data, "10kg", "0", "ALL"))
+        self.assertIsNone(trend_point(None, "20kg", "0", "ALL"))
+        self.assertIsNone(trend_point({"units": []}, "20kg", "0", "ALL"))
 
 
 def _corp_board(date, item_code="23200", item_name="당근  20키로상자"):
@@ -157,10 +296,17 @@ def _corp_board(date, item_code="23200", item_name="당근  20키로상자"):
 
 
 class FakeBixClient:
-    def __init__(self, corp_rows=None, auction_rows=None, fail_auction=False):
+    def __init__(
+        self,
+        corp_rows=None,
+        auction_rows=None,
+        fail_auction=False,
+        fail_auction_dates=None,
+    ):
         self.corp_rows = corp_rows or {}
         self.auction_rows = auction_rows or {}
         self.fail_auction = fail_auction
+        self.fail_auction_dates = set(fail_auction_dates or ())
         self.corp_dates: list[str] = []
         self.auction_dates: list[str] = []
 
@@ -169,10 +315,11 @@ class FakeBixClient:
         return self.corp_rows.get(params["stdDate"], [])
 
     async def query_datasource(self, bix_id, datasource_id, params):
-        if self.fail_auction:
+        date = params["selectedDate"]
+        if self.fail_auction or date in self.fail_auction_dates:
             raise RuntimeError("auction upstream error")
-        self.auction_dates.append(params["selectedDate"])
-        return self.auction_rows.get(params["selectedDate"], [])
+        self.auction_dates.append(date)
+        return self.auction_rows.get(date, [])
 
 
 class CorporationsServiceTest(unittest.IsolatedAsyncioTestCase):
@@ -197,12 +344,13 @@ class CorporationsServiceTest(unittest.IsolatedAsyncioTestCase):
         result = await svc.corporations("GARAK", ITEM_MAP["carrot"], "20261219", allow_fallback=True)
         self.assertEqual(result["date"], "20261218")
         self.assertEqual(client.corp_dates, ["20261219", "20261218"])
-        self.assertEqual(client.auction_dates, ["20261218"])
+        self.assertEqual(client.auction_dates[0], "20261218")
         self.assertEqual(result["todayAvg"], 45000.0)
         self.assertEqual(result["dayRate"], 101.5)
         self.assertEqual(result["corporations"][0]["corpName"], "서울청과")
         self.assertEqual(result["corporations"][0]["avgPrice"], 44000.0)
         self.assertEqual(result["gradeUnit"], "20kg")
+        self.assertEqual(result["gradeUnits"][0]["unitName"], "20kg")
         self.assertEqual(result["grades"][0]["gradeName"], "특")
         self.assertEqual(result["grades"][0]["avgPrice"], 47000.0)
         self.assertEqual(result["grades"][1]["avgPrice"], 56000.0)
@@ -218,6 +366,8 @@ class CorporationsServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.corp_dates, ["20261219"])
         self.assertEqual(result["todayAvg"], 0.0)
         self.assertEqual(result["grades"], [])
+        self.assertEqual(result["gradeUnits"], [])
+        self.assertEqual(result["gradeUnit"], "")
 
     async def test_fallback_and_explicit_results_are_cached_separately(self):
         client = FakeBixClient(
@@ -229,11 +379,64 @@ class CorporationsServiceTest(unittest.IsolatedAsyncioTestCase):
         explicit = await svc.corporations("GARAK", ITEM_MAP["carrot"], "20261219", allow_fallback=False)
         self.assertEqual(fallback["date"], "20261218")
         self.assertEqual(explicit["date"], "20261219")
-        # 두 번째 호출은 캐시에서 반환되어야 한다 (상류 재호출 없음)
         dates_before = list(client.corp_dates)
+        auction_before = list(client.auction_dates)
         await svc.corporations("GARAK", ITEM_MAP["carrot"], "20261219", allow_fallback=True)
         await svc.corporations("GARAK", ITEM_MAP["carrot"], "20261219", allow_fallback=False)
         self.assertEqual(client.corp_dates, dates_before)
+        self.assertEqual(client.auction_dates, auction_before)
+
+    async def test_grade_units_and_previous_day_changes(self):
+        client = FakeBixClient(
+            corp_rows={"20261218": _corp_board("20261218")},
+            auction_rows={
+                "20261218": [
+                    _row("한국청과(주)", "20kg", "특(1등)", 100, 5000),
+                    _row("한국청과(주)", "20kg", "특(1등)", 100, 5200),
+                    _row("한국청과(주)", "20kg", "상(2등)", 50, 4000),
+                    _row("한국청과(주)", "10kg", "특(1등)", 10, 2500),
+                ],
+                "20261217": [
+                    _row("한국청과(주)", "20kg", "특(1등)", 100, 4600),
+                    _row("한국청과(주)", "20kg", "상(2등)", 50, 3800),
+                    _row("한국청과(주)", "10kg", "특(1등)", 10, 2300),
+                ],
+            },
+        )
+        svc = BixService(client, self._cache, None)
+        result = await svc.corporations("GARAK", ITEM_MAP["carrot"], "20261218")
+        self.assertEqual(result["date"], "20261218")
+        self.assertEqual(client.auction_dates, ["20261218", "20261217"])
+        self.assertEqual(
+            [u["unitName"] for u in result["gradeUnits"]],
+            ["20kg", "10kg"],
+        )
+        self.assertEqual(result["gradeUnit"], "20kg")
+        by_unit = {
+            u["unitName"]: {g["gradeCode"]: g for g in u["grades"]}
+            for u in result["gradeUnits"]
+        }
+        teuk = by_unit["20kg"]["0"]
+        self.assertEqual(teuk["avgPrice"], 5100.0)
+        self.assertEqual(teuk["dayGap"], 500.0)
+        self.assertEqual(teuk["dayRate"], 110.87)
+        self.assertEqual(teuk["corporations"][0]["dayGap"], 500.0)
+        self.assertEqual(teuk["corporations"][0]["dayRate"], 110.87)
+        self.assertEqual(by_unit["20kg"]["1"]["dayRate"], 105.26)
+        self.assertEqual(by_unit["10kg"]["0"]["dayGap"], 200.0)
+        self.assertEqual(by_unit["10kg"]["0"]["dayRate"], 108.7)
+        # result["grades"]는 대표 단위(20kg) 등급 목록과 동일
+        self.assertEqual(result["grades"], result["gradeUnits"][0]["grades"])
+
+    async def test_grade_unit_cache_avoids_repeat_upstream(self):
+        client = FakeBixClient(
+            auction_rows={"20261218": [_row("한국청과(주)", "20kg", "특(1등)", 10, 47000)]},
+        )
+        svc = BixService(client, self._cache, None)
+        first = await svc._auction_grades_on("GARAK", ITEM_MAP["carrot"], "20261218")
+        second = await svc._auction_grades_on("GARAK", ITEM_MAP["carrot"], "20261218")
+        self.assertEqual(client.auction_dates, ["20261218"])
+        self.assertEqual(first, second)
 
     async def test_gangseo_uses_real_corporation_names(self):
         board = [
@@ -282,8 +485,98 @@ class CorporationsServiceTest(unittest.IsolatedAsyncioTestCase):
         result = await svc.corporations("GARAK", ITEM_MAP["carrot"], "20261218")
         self.assertEqual(result["todayAvg"], 45000.0)
         self.assertEqual(result["grades"], [])
+        self.assertEqual(result["gradeUnits"], [])
         self.assertEqual(result["gradeUnit"], "")
         self.assertEqual(result["corporations"][0]["avgPrice"], 44000.0)
+
+
+class CorpTrendServiceTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._cache = SqliteCache(self._tmp.name + "/cache.db")
+        self.auction_rows = {
+            "20261212": [
+                _row("한국청과(주)", "20kg", "특(1등)", 10, 4000),
+                _row("동화청과(주)", "20kg", "특(1등)", 10, 4200),
+            ],
+            "20261215": [
+                _row("한국청과(주)", "20kg", "특(1등)", 10, 4400),
+                _row("동화청과(주)", "20kg", "특(1등)", 10, 4300),
+            ],
+            "20261217": [_row("한국청과(주)", "20kg", "특(1등)", 10, 4800)],
+        }
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    async def test_points_for_corp_and_all_sorted_by_date(self):
+        client = FakeBixClient(auction_rows=self.auction_rows)
+        svc = BixService(client, self._cache, None)
+        result = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "한국청과", "0", "20kg", 7, "20261218"
+        )
+        self.assertEqual(
+            [(p["date"], p["avgPrice"]) for p in result["points"]],
+            [("20261212", 4000.0), ("20261215", 4400.0), ("20261217", 4800.0)],
+        )
+        self.assertEqual(result["gradeName"], "특")
+        self.assertEqual(result["unitName"], "20kg")
+        self.assertEqual(result["days"], 7)
+        self.assertEqual(result["endDate"], "20261218")
+
+        all_result = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "ALL", "0", "20kg", 7, "20261218"
+        )
+        self.assertEqual(
+            [(p["date"], p["avgPrice"]) for p in all_result["points"]],
+            [("20261212", 4100.0), ("20261215", 4350.0), ("20261217", 4800.0)],
+        )
+
+        donghwa = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "동화", "0", "20kg", 7, "20261218"
+        )
+        self.assertEqual(
+            [(p["date"], p["avgPrice"]) for p in donghwa["points"]],
+            [("20261212", 4200.0), ("20261215", 4300.0)],
+        )
+
+    async def test_empty_unit_resolves_latest_main_unit(self):
+        client = FakeBixClient(auction_rows=self.auction_rows)
+        svc = BixService(client, self._cache, None)
+        result = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "ALL", "0", "", 7, "20261218"
+        )
+        self.assertEqual(result["unitName"], "20kg")
+        self.assertEqual(len(result["points"]), 3)
+
+    async def test_unknown_unit_or_grade_returns_empty_points(self):
+        client = FakeBixClient(auction_rows=self.auction_rows)
+        svc = BixService(client, self._cache, None)
+        no_unit = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "ALL", "0", "10kg", 7, "20261218"
+        )
+        self.assertEqual(no_unit["points"], [])
+        no_grade = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "ALL", "3", "20kg", 7, "20261218"
+        )
+        self.assertEqual(no_grade["points"], [])
+
+    async def test_failed_date_is_skipped(self):
+        client = FakeBixClient(auction_rows=self.auction_rows, fail_auction_dates={"20261215"})
+        svc = BixService(client, self._cache, None)
+        result = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "한국청과", "0", "20kg", 7, "20261218"
+        )
+        self.assertEqual([p["date"] for p in result["points"]], ["20261212", "20261217"])
+
+    async def test_all_dates_failing_returns_empty_points(self):
+        client = FakeBixClient(auction_rows=self.auction_rows, fail_auction=True)
+        svc = BixService(client, self._cache, None)
+        result = await svc.corp_trend(
+            "GARAK", ITEM_MAP["carrot"], "한국청과", "0", "20kg", 7, "20261218"
+        )
+        self.assertEqual(result["points"], [])
+        self.assertEqual(result["unitName"], "20kg")
 
 
 if __name__ == "__main__":

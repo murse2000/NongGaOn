@@ -5,6 +5,7 @@ import com.nonggaon.app.data.local.AppPreferences
 import com.nonggaon.app.data.local.PricePointDao
 import com.nonggaon.app.data.local.toDomain
 import com.nonggaon.app.data.local.toEntity
+import com.nonggaon.app.data.model.CorpTrendResponse
 import com.nonggaon.app.data.model.CorpsResponse
 import com.nonggaon.app.data.model.GradesResponse
 import com.nonggaon.app.data.model.ItemDaily
@@ -152,6 +153,18 @@ class PriceRepository(
 
     suspend fun corps(market: Market, item: ItemMaster, date: String? = null): FetchResult<CorpsResponse> {
         val response = api.corps(market.code, item.itemId, date)
+        return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
+    }
+
+    suspend fun corpTrend(
+        market: Market,
+        item: ItemMaster,
+        corp: String,
+        grade: String,
+        unit: String,
+        days: Int,
+    ): FetchResult<CorpTrendResponse> {
+        val response = api.corpTrend(market.code, item.itemId, corp, grade, unit, days)
         return FetchResult(response, fromCache = false, fetchedAt = System.currentTimeMillis())
     }
 

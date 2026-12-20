@@ -80,8 +80,76 @@ class CorpsResponseTest {
         """.trimIndent()
         val parsed = gson.fromJson(json, CorpsResponse::class.java)
         assertTrue(parsed.grades.isEmpty())
+        assertTrue(parsed.gradeUnits.isEmpty())
         assertEquals("", parsed.gradeUnit)
         assertEquals("", parsed.gradeSource)
         assertEquals(100.0, parsed.corporations[0].avgPrice, 0.0)
+    }
+
+    @Test
+    fun `parses grade units and previous day changes`() {
+        val json = """
+            {
+              "market": "GARAK",
+              "itemId": "carrot",
+              "date": "20261219",
+              "gradeUnit": "10kg",
+              "gradeUnits": [
+                {
+                  "unitName": "10kg",
+                  "grades": [
+                    {
+                      "gradeCode": "0", "gradeName": "특", "gradeLabel": "특(1등)",
+                      "avgPrice": 5922.1, "maxPrice": 7000.0, "lowPrice": 4500.0, "quantity": 4790.0,
+                      "prevAvgPrice": 6242.6, "dayGap": -320.5, "dayRate": 94.87,
+                      "corporations": [
+                        {
+                          "corpName": "한국청과", "avgPrice": 6058.8, "maxPrice": 7000.0, "lowPrice": 5000.0,
+                          "quantity": 1990.0, "prevAvgPrice": 6368.0, "dayGap": -309.2, "dayRate": 95.11
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {"unitName": "20kg", "grades": []}
+              ]
+            }
+        """.trimIndent()
+        val parsed = gson.fromJson(json, CorpsResponse::class.java)
+        assertEquals(2, parsed.gradeUnits.size)
+        val unit = parsed.gradeUnits[0]
+        assertEquals("10kg", unit.unitName)
+        val grade = unit.grades[0]
+        assertEquals(-320.5, grade.dayGap, 0.001)
+        assertEquals(94.87, grade.dayRate, 0.001)
+        assertEquals(6242.6, grade.prevAvgPrice, 0.001)
+        val corp = grade.corporations[0]
+        assertEquals(-309.2, corp.dayGap, 0.001)
+        assertEquals(95.11, corp.dayRate, 0.001)
+        assertEquals("20kg", parsed.gradeUnits[1].unitName)
+    }
+
+    @Test
+    fun `parses corp trend response`() {
+        val json = """
+            {
+              "market": "GARAK", "itemId": "carrot", "corpName": "한국청과",
+              "gradeCode": "0", "gradeName": "특", "unitName": "10kg",
+              "days": 7, "endDate": "20261219",
+              "points": [
+                {"date": "20261218", "avgPrice": 6370.5, "maxPrice": 6600.0, "lowPrice": 5300.0, "quantity": 1823.0},
+                {"date": "20261219", "avgPrice": 6058.8, "maxPrice": 6600.0, "lowPrice": 5300.0, "quantity": 1990.0}
+              ]
+            }
+        """.trimIndent()
+        val parsed = gson.fromJson(json, CorpTrendResponse::class.java)
+        assertEquals("한국청과", parsed.corpName)
+        assertEquals("특", parsed.gradeName)
+        assertEquals("10kg", parsed.unitName)
+        assertEquals(7, parsed.days)
+        assertEquals(2, parsed.points.size)
+        assertEquals("20261219", parsed.points[1].date)
+        assertEquals(6058.8, parsed.points[1].avgPrice, 0.001)
+        assertEquals(1990.0, parsed.points[1].quantity, 0.0)
     }
 }
