@@ -84,6 +84,7 @@ fun HomeScreen(
             onOpenMarketCompare = onOpenMarketCompare,
         )
 
+        com.nonggaon.app.dispatch.DispatchHome()
         MarketSegmentedControl(
             markets = state.markets,
             selected = state.market,
@@ -183,7 +184,7 @@ private fun HomeHeader(
             }
         }
         androidx.compose.material3.TextButton(onClick = onOpenMarketCompare) {
-            Text("시장 비교")
+            Text("매입 비교")
         }
         IconButton(onClick = onRefresh) {
             Icon(

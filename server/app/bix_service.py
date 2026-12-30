@@ -447,6 +447,7 @@ class BixService:
             "gradeLabel": AUCTION_GRADE_LABELS.get(grade_code, ""),
             "unitName": resolved_unit,
             "totalQuantity": data["totalQuantity"],
+            "originGroups": data["originGroups"],
             "origins": data["origins"],
             "breeds": data["breeds"],
             "eco": data["eco"],

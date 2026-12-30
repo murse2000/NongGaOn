@@ -23,8 +23,8 @@ android {
         applicationId = "com.nonggaon.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.12.0"
+        versionCode = 24
+        versionName = "1.14.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -60,6 +60,10 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            if (providers.gradleProperty("localPurchaseTest").isPresent) {
+                applicationIdSuffix = ".research"
+                buildConfigField("String", "SERVER_BASE_URL", "\"http://127.0.0.1:18143\"")
+            }
             versionNameSuffix = "-debug"
         }
     }

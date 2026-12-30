@@ -613,9 +613,22 @@ private fun TrendCard(
                 }
                 trend != null && trend.points.size >= 2 -> {
                     val values = trend.points.map { it.avgPrice }
+                    val volumes = trend.points.map { it.quantity }
+                    val peak = volumes.max()
+                    if (peak > 0) {
+                        fun change(list: List<Double>): String {
+                            val prev = list[list.lastIndex - 1]
+                            return if (prev > 0) "%+.1f%%".format((list.last() / prev - 1) * 100) else "비교 불가"
+                        }
+                        Text("선 평균가 · 파란 막대 거래량 (0~${formatQuantity(peak)})",
+                            style = MaterialTheme.typography.labelMedium)
+                        Text("최근 거래량 ${formatQuantity(volumes.last())} · 직전 거래일 대비")
+                        Text("가격 ${change(values)}   거래량 ${change(volumes)}", color = MaterialTheme.colorScheme.primary)
+                    } else Text("거래량 정보 없음")
                     PriceChart(
                         values = values,
                         dates = trend.points.map { it.date },
+                        volumes = volumes,
                         modifier = Modifier.fillMaxWidth(),
                         height = 180.dp,
                     )

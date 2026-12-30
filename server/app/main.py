@@ -28,6 +28,7 @@ from .local_service import MARKET as LOCAL_MARKET
 from .local_service import LocalService
 from .national_service import NationalService
 from .release_proxy import build_release_summary
+from .research import market_days
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # httpx는 INFO 레벨에서 요청 URL(쿼리스트링 포함)을 로깅한다.
@@ -376,6 +377,7 @@ async def corps_breakdown(
             "gradeLabel": "",
             "unitName": unit,
             "totalQuantity": 0.0,
+            "originGroups": [],
             "origins": [],
             "breeds": [],
             "eco": [],
@@ -385,6 +387,18 @@ async def corps_breakdown(
         return await bix.corp_breakdown(market, master, corp, grade, unit, date_str)
     except GarakBixError as exc:
         raise _upstream_error(exc) from exc
+
+
+@app.get("/api/v1/purchase")
+async def purchase(item: str, offset: int = Query(0, ge=0, le=364),
+                   days: int = Query(7, ge=1, le=7), end: str | None = None):
+    master = _item_or_404(item)
+    today = today_kst()
+    anchor = parse(_date_or_400(end)) if end else today
+    if not today - timedelta(days=365) <= anchor <= today:
+        raise HTTPException(400, "조회 기준일 범위 오류")
+    return {"anchor": fmt(anchor), "days": await market_days(
+        bix, master, anchor - timedelta(days=offset), days)}
 
 
 @app.get("/api/v1/market-compare")

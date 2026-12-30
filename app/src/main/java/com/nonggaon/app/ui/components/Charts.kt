@@ -90,6 +90,7 @@ fun PriceChart(
     height: Dp = 220.dp,
     lineColor: androidx.compose.ui.graphics.Color = UpRed,
     dates: List<String> = emptyList(),
+    volumes: List<Double> = emptyList(),
 ) {
     Box(modifier = modifier.fillMaxWidth().height(height)) {
         if (values.size < 2) {
@@ -178,6 +179,18 @@ fun PriceChart(
         ) {
             val normalized = normalize(values)
             val stepX = size.width / (normalized.size - 1)
+            val peak = volumes.maxOrNull() ?: 0.0
+            if (volumes.size == values.size && peak > 0) {
+                val half = minOf(stepX * .32f, 10.dp.toPx())
+                volumes.forEachIndexed { index, qty ->
+                    val x = index * stepX
+                    val h = (qty / peak).toFloat() * size.height
+                    val left = (x - half).coerceAtLeast(0f)
+                    drawRect(androidx.compose.ui.graphics.Color(0x55418BCC),
+                        Offset(left, size.height - h),
+                        androidx.compose.ui.geometry.Size(minOf(size.width, x + half) - left, h))
+                }
+            }
             // 가로 그리드 3선
             for (i in 0..3) {
                 val y = size.height * i / 3f

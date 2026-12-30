@@ -192,6 +192,7 @@ data class CorpBreakdownResponse(
     val gradeLabel: String = "",
     val unitName: String = "",
     val totalQuantity: Double = 0.0,
+    val originGroups: List<CorpBreakdownEntry>? = null,
     val origins: List<CorpBreakdownEntry> = emptyList(),
     val breeds: List<CorpBreakdownEntry> = emptyList(),
     val eco: List<CorpBreakdownEntry> = emptyList(),

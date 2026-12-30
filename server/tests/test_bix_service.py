@@ -603,6 +603,8 @@ class BreakdownTest(unittest.TestCase):
         data = auction_breakdown(self._rows(), "당근", "0", "ALL", "10kg")
         self.assertEqual(data["totalQuantity"], 300.0)
         origins = {o["name"]: o for o in data["origins"]}
+        self.assertEqual({g["name"]: g["quantity"] for g in data["originGroups"]},
+                         {"수입산": 200.0, "국내산": 100.0})
         self.assertEqual(list(origins), ["제주시", "평창군"])
         jeju = origins["제주시"]
         self.assertEqual(jeju["quantity"], 200.0)
@@ -626,7 +628,7 @@ class BreakdownTest(unittest.TestCase):
         self.assertEqual(sang["totalQuantity"], 40.0)
         self.assertEqual(sang["origins"][0]["avgPrice"], 4000.0)
         none = auction_breakdown(self._rows(), "당근", "3", "ALL", "10kg")
-        self.assertEqual(none, {"totalQuantity": 0.0, "origins": [], "breeds": [], "eco": []})
+        self.assertEqual(none, {"totalQuantity": 0.0, "originGroups": [], "origins": [], "breeds": [], "eco": []})
         big = auction_breakdown(self._rows(), "당근", "0", "ALL", "20kg")
         self.assertEqual(big["totalQuantity"], 999.0)
 

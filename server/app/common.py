@@ -320,7 +320,7 @@ def _empty_grade(grade_code: str) -> dict:
 
 
 def _aggregate_auction_unit(
-    matched: list[tuple[str, str, str, float, float]],
+    matched: list[tuple[str, str, str, float, float, str]],
     unit_name: str,
     ordered_corps: list[str],
 ) -> list[dict]:
@@ -507,6 +507,19 @@ def with_unit_changes(
     return result
 
 
+def origin_group(origin: str, breed: str) -> str:
+    countries = "중국 미국 일본 태국 베트남 호주 뉴질랜드 필리핀 인도 인도네시아 페루 칠레 멕시코 대만 캐나다 스페인 이탈리아 프랑스 네덜란드 러시아 이집트 브라질 남아프리카공화국".split()
+    if "수입" in breed + origin or origin.removesuffix("산") in countries:
+        return "수입산"
+    regions = ("서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원",
+               "충북", "충남", "전북", "전남", "경북", "경남", "제주", "충청", "전라", "경상")
+    if origin in ("국산", "국내산", "대한민국", "한국") or "국내산" in breed or origin.startswith(regions):
+        return "국내산"
+    if origin.endswith(("시", "군", "구")) and origin.isalpha() and 2 <= len(origin) <= 5 and origin != "방글라데시":
+        return "국내산"
+    return "미상"
+
+
 def auction_breakdown(
     rows: list[dict],
     item_name: str,
@@ -544,7 +557,7 @@ def auction_breakdown(
         origin = str(row.get("CORP_ORGN_NM", "")).strip() or "미상"
         breed = str(row.get("CORP_VRTS_NM", "")).strip() or item_name
         eco = str(row.get("INJUNG_GUBUN", "")).strip() or "미표기"
-        matched.append((origin, breed, eco, qty, price))
+        matched.append((origin, breed, eco, qty, price, origin_group(origin, breed)))
 
     total_qty = sum(m[3] for m in matched)
 
@@ -569,10 +582,11 @@ def auction_breakdown(
             for name, acc in buckets.items()
         ]
         result.sort(key=lambda r: (-r["quantity"], r["name"]))
-        return result[:top_n]
+        return result if index == 5 else result[:top_n]
 
     return {
         "totalQuantity": round(total_qty, 1),
+        "originGroups": group(5),
         "origins": group(0) if matched else [],
         "breeds": group(1) if matched else [],
         "eco": group(2) if matched else [],

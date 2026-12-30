@@ -1,5 +1,6 @@
 # Gson reflection keep rules (서버 API DTO)
 -keepattributes Signature
+-keep class com.nonggaon.app.dispatch.Filter { *; }
 -keepattributes *Annotation*
 -keepattributes EnclosingMethod
 -keep class com.nonggaon.app.data.remote.** { *; }

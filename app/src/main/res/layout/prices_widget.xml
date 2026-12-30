@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:background="#114638" android:padding="12dp"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <TextView android:id="@+id/next_price" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="농가온   관심 시세"
+        android:textColor="#C9F6A6" android:textStyle="bold" android:textSize="15sp" android:paddingBottom="6dp"/>
+    <TextView android:id="@+id/price_lines" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:text="앱에서 관심 조건을 등록하세요"
+        android:textColor="#FFFFFF" android:textSize="13sp"/>
+</LinearLayout>

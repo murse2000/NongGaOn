@@ -98,6 +98,11 @@ class NongGaonApi(
         )
     }
 
+    suspend fun purchase(item: String, offset: Int, days: Int, anchor: String) =
+        get("api/v1/purchase?item=$item&offset=$offset&days=$days" +
+            if (anchor.isBlank()) "" else "&end=$anchor",
+            com.nonggaon.app.data.model.PurchasePage::class.java)
+
     suspend fun sources(): SourcesResponse = get("api/v1/sources", SourcesResponse::class.java)
 
     /** 가락·강서(도매법인 평균)와 전국 시장·산지공판장 가격 비교 */

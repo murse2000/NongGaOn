@@ -10,6 +10,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -144,7 +145,10 @@ fun NongGaOnNav(
                 val viewModel = androidx.lifecycle.viewmodel.compose.viewModel<MarketCompareViewModel> {
                     MarketCompareViewModel(container.repository)
                 }
-                MarketCompareScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                var national by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+                if (national) MarketCompareScreen(viewModel = viewModel, onBack = { national = false })
+                else com.nonggaon.app.ui.compare.PurchaseScreen(container.api,
+                    { navController.popBackStack() }, { national = true })
             }
 
             composable(Routes.LINKS) {
